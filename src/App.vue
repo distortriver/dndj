@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { availableMonitors } from '@tauri-apps/api/window';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { load } from '@tauri-apps/plugin-store';
 import { save as dialogSave, open as dialogOpen } from '@tauri-apps/plugin-dialog';
 import { writeTextFile, readTextFile } from '@tauri-apps/plugin-fs';
-import type { LinkButton, Monitor } from './types';
+import type { LinkButton, Monitor, MusicButton } from './types';
 import ButtonCard from './components/ButtonCard.vue';
 import ButtonFormModal from './components/ButtonFormModal.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
+import MusicCard from './components/MusicCard.vue';
+import MusicFormModal from './components/MusicFormModal.vue';
 
 // ── Monitors ──────────────────────────────────────────────
 const monitors = ref<Monitor[]>([]);
@@ -21,6 +23,7 @@ async function refreshMonitors() {
 // ── Persistent buttons (tauri-plugin-store) ───────────────
 const STORE_FILE = 'dndj.json';
 const STORE_KEY = 'buttons';
+const MUSIC_STORE_KEY = 'musicButtons';
 
 async function loadButtons(): Promise<LinkButton[]> {
   try {
@@ -42,13 +45,34 @@ async function saveButtons(btns: LinkButton[]) {
   }
 }
 
+async function loadMusicButtons(): Promise<MusicButton[]> {
+  try {
+    const store = await load(STORE_FILE);
+    const val = await store.get<MusicButton[]>(MUSIC_STORE_KEY);
+    return val ?? [];
+  } catch {
+    return [];
+  }
+}
+
+async function saveMusicButtons(btns: MusicButton[]) {
+  try {
+    const store = await load(STORE_FILE);
+    await store.set(MUSIC_STORE_KEY, btns);
+    await store.save();
+  } catch (e) {
+    console.error('Failed to save music buttons:', e);
+  }
+}
+
 const buttons = ref<LinkButton[]>();
+const musicButtons = ref<MusicButton[]>();
 
 function generateId(): string {
   return Date.now().toString(36) + Math.random().toString(36).slice(2);
 }
 
-// ── Form modal ────────────────────────────────────────────
+// ── Form modal (link buttons) ─────────────────────────────
 const formVisible = ref(false);
 const editingButton = ref<LinkButton | null>(null);
 
@@ -75,7 +99,7 @@ async function handleSave(data: Omit<LinkButton, 'id'>) {
   formVisible.value = false;
 }
 
-// ── Delete confirm dialog ─────────────────────────────────
+// ── Delete confirm dialog (link buttons) ──────────────────
 const confirmVisible = ref(false);
 const pendingDeleteId = ref<string | null>(null);
 
@@ -98,7 +122,72 @@ function cancelDelete() {
   pendingDeleteId.value = null;
 }
 
+const pendingDeleteLabel = () =>
+  (buttons.value ?? []).find((b) => b.id === pendingDeleteId.value)?.label ?? '';
+
+// ── Music form modal ──────────────────────────────────────
+const musicFormVisible = ref(false);
+const editingMusic = ref<MusicButton | null>(null);
+
+function openCreateMusic() {
+  editingMusic.value = null;
+  musicFormVisible.value = true;
+}
+
+function openEditMusic(btn: MusicButton) {
+  editingMusic.value = btn;
+  musicFormVisible.value = true;
+}
+
+async function handleSaveMusic(data: Omit<MusicButton, 'id'>) {
+  if (editingMusic.value) {
+    const idx = musicButtons.value!.findIndex((b) => b.id === editingMusic.value!.id);
+    if (idx !== -1) {
+      musicButtons.value![idx] = { ...data, id: editingMusic.value.id };
+    }
+  } else {
+    musicButtons.value!.push({ ...data, id: generateId() });
+  }
+  await saveMusicButtons(musicButtons.value!);
+  musicFormVisible.value = false;
+}
+
+// ── Delete confirm dialog (music) ─────────────────────────
+const musicConfirmVisible = ref(false);
+const pendingDeleteMusicId = ref<string | null>(null);
+
+function requestDeleteMusic(btn: MusicButton) {
+  pendingDeleteMusicId.value = btn.id;
+  musicConfirmVisible.value = true;
+}
+
+async function confirmDeleteMusic() {
+  if (pendingDeleteMusicId.value) {
+    // Stop playback if the deleted item is currently playing
+    if (playingMusicId.value === pendingDeleteMusicId.value) {
+      stopMusic();
+    }
+    musicButtons.value = musicButtons.value!.filter((b) => b.id !== pendingDeleteMusicId.value);
+    await saveMusicButtons(musicButtons.value);
+  }
+  musicConfirmVisible.value = false;
+  pendingDeleteMusicId.value = null;
+}
+
+function cancelDeleteMusic() {
+  musicConfirmVisible.value = false;
+  pendingDeleteMusicId.value = null;
+}
+
+const pendingDeleteMusicLabel = () =>
+  (musicButtons.value ?? []).find((b) => b.id === pendingDeleteMusicId.value)?.label ?? '';
+
 // ── Export / Import ────────────────────────────────────────
+interface ExportData {
+  buttons: LinkButton[];
+  musicButtons: MusicButton[];
+}
+
 async function exportButtons() {
   const path = await dialogSave({
     title: 'Export buttons',
@@ -106,7 +195,11 @@ async function exportButtons() {
     filters: [{ name: 'JSON', extensions: ['json'] }],
   });
   if (!path) return;
-  await writeTextFile(path, JSON.stringify(buttons.value ?? [], null, 2));
+  const data: ExportData = {
+    buttons: buttons.value ?? [],
+    musicButtons: musicButtons.value ?? [],
+  };
+  await writeTextFile(path, JSON.stringify(data, null, 2));
 }
 
 async function importButtons() {
@@ -118,17 +211,37 @@ async function importButtons() {
   if (!path) return;
   try {
     const text = await readTextFile(path as string);
-    const parsed = JSON.parse(text) as LinkButton[];
-    if (!Array.isArray(parsed)) throw new Error('Invalid format');
-    // Merge: overwrite existing by id, append new ones
-    const map = new Map((buttons.value ?? []).map((b) => [b.id, b]));
-    for (const btn of parsed) {
-      if (btn.id && typeof btn.label === 'string' && typeof btn.url === 'string') {
-        map.set(btn.id, btn);
+    const parsed = JSON.parse(text);
+
+    // Support both the new combined format and the old plain array format
+    const rawButtons: unknown[] = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.buttons) ? parsed.buttons : [];
+    const rawMusic: unknown[] = Array.isArray(parsed?.musicButtons)
+      ? parsed.musicButtons
+      : [];
+
+    // Merge scene buttons
+    const btnMap = new Map((buttons.value ?? []).map((b) => [b.id, b]));
+    for (const btn of rawButtons) {
+      const b = btn as LinkButton;
+      if (b.id && typeof b.label === 'string' && typeof b.url === 'string') {
+        btnMap.set(b.id, b);
       }
     }
-    buttons.value = [...map.values()];
+    buttons.value = [...btnMap.values()];
     await saveButtons(buttons.value);
+
+    // Merge music buttons
+    const musicMap = new Map((musicButtons.value ?? []).map((b) => [b.id, b]));
+    for (const btn of rawMusic) {
+      const b = btn as MusicButton;
+      if (b.id && typeof b.label === 'string' && typeof b.youtubeUrl === 'string') {
+        musicMap.set(b.id, b);
+      }
+    }
+    musicButtons.value = [...musicMap.values()];
+    await saveMusicButtons(musicButtons.value);
   } catch (e) {
     console.error('Import failed:', e);
     alert('Import failed: invalid JSON file.');
@@ -186,8 +299,112 @@ async function launchButton(btn: LinkButton) {
   win.once('tauri://destroyed', () => viewerWindows.delete(monitorIndex));
 }
 
+// ── Music player ──────────────────────────────────────────
+const playingMusicId = ref<string | null>(null);
+const isPaused = ref(false);
+const volume = ref(80);   // 0–100
+const isMuted = ref(false);
+
+/** The src currently loaded in the inline iframe (empty = no player shown) */
+const musicEmbedSrc = ref('');
+
+/** Template ref to the iframe element */
+const musicIframeEl = ref<HTMLIFrameElement | null>(null);
+
+/** Send a command to the YouTube IFrame Player API via postMessage */
+function ytCmd(func: string, args: unknown[] = []) {
+  const iframe = musicIframeEl.value;
+  if (!iframe?.contentWindow) return;
+  iframe.contentWindow.postMessage(
+    JSON.stringify({ event: 'command', func, args }),
+    '*',
+  );
+}
+
+/** Extract the YouTube video ID from various URL forms */
+function extractVideoId(url: string): string | null {
+  const m =
+    url.match(/[?&]v=([\w-]+)/) ||
+    url.match(/youtu\.be\/([\w-]+)/);
+  return m ? m[1] : null;
+}
+
+/** Build a youtube-nocookie embed URL with JS API enabled */
+function buildEmbedUrl(videoId: string): string {
+  // enablejsapi=1  — required for postMessage control
+  // mute=0         — start unmuted; volume applied after load
+  // autoplay=1     — start playing immediately
+  // rel=0          — no related videos at end
+  return (
+    `https://www.youtube-nocookie.com/embed/${videoId}` +
+    `?enablejsapi=1&autoplay=1&mute=0&controls=1&rel=0`
+  );
+}
+
+/** Called once the iframe fires onload — apply initial volume */
+function onIframeLoad() {
+  // Give the player a moment to initialise before sending commands
+  setTimeout(() => {
+    if (isMuted.value) {
+      ytCmd('mute');
+    } else {
+      ytCmd('unMute');
+      ytCmd('setVolume', [volume.value]);
+    }
+  }, 800);
+}
+
+function playMusic(btn: MusicButton) {
+  const videoId = extractVideoId(btn.youtubeUrl);
+  if (!videoId) return;
+
+  const newSrc = buildEmbedUrl(videoId);
+
+  // If the same track is clicked while paused — just resume, no reload
+  if (playingMusicId.value === btn.id && isPaused.value) {
+    isPaused.value = false;
+    ytCmd('playVideo');
+    return;
+  }
+
+  playingMusicId.value = btn.id;
+  isPaused.value = false;
+  musicEmbedSrc.value = newSrc;
+}
+
+function stopMusic() {
+  playingMusicId.value = null;
+  isPaused.value = false;
+  musicEmbedSrc.value = '';
+}
+
+function togglePause() {
+  if (!playingMusicId.value) return;
+  isPaused.value = !isPaused.value;
+  ytCmd(isPaused.value ? 'pauseVideo' : 'playVideo');
+}
+
+function setVolume(val: number) {
+  volume.value = val;
+  if (isMuted.value && val > 0) {
+    isMuted.value = false;
+    ytCmd('unMute');
+  }
+  ytCmd('setVolume', [val]);
+}
+
+function toggleMute() {
+  isMuted.value = !isMuted.value;
+  ytCmd(isMuted.value ? 'mute' : 'unMute');
+  if (!isMuted.value) ytCmd('setVolume', [volume.value]);
+}
+
+const currentTrackLabel = computed(() => {
+  if (!playingMusicId.value) return null;
+  return (musicButtons.value ?? []).find((b) => b.id === playingMusicId.value)?.label ?? null;
+});
+
 // ── Monitor change detection ───────────────────────────────
-// Serialise a monitor list to a stable string for change detection.
 function monitorKey(ms: Monitor[]): string {
   return ms
     .map((m) => `${m.name}:${m.position.x},${m.position.y}:${m.size.width}x${m.size.height}`)
@@ -199,8 +416,6 @@ async function handleMonitorChange(next: Monitor[]) {
   const prev = monitors.value;
   monitors.value = next;
 
-  // Close viewer windows whose target monitor index no longer exists
-  // or whose monitor position has changed (different physical display).
   for (const [idx, win] of viewerWindows) {
     const prevMon = prev[idx];
     const nextMon = next[idx];
@@ -213,9 +428,7 @@ async function handleMonitorChange(next: Monitor[]) {
     if (monitorGone) {
       try {
         await win.close();
-      } catch {
-        // already closed
-      }
+      } catch { /* already closed */ }
       viewerWindows.delete(idx);
     }
   }
@@ -225,10 +438,12 @@ let monitorPollId: ReturnType<typeof setInterval> | null = null;
 
 // ── Lifecycle ─────────────────────────────────────────────
 onMounted(async () => {
-  buttons.value = await loadButtons();
-  monitors.value = (await availableMonitors()) as Monitor[];
+  [buttons.value, musicButtons.value, monitors.value] = await Promise.all([
+    loadButtons(),
+    loadMusicButtons(),
+    availableMonitors() as Promise<Monitor[]>,
+  ]);
 
-  // Poll for monitor changes every 2 seconds.
   let lastKey = monitorKey(monitors.value);
   monitorPollId = setInterval(async () => {
     const next = (await availableMonitors()) as Monitor[];
@@ -246,10 +461,6 @@ onUnmounted(() => {
     monitorPollId = null;
   }
 });
-
-// Computed label for delete dialog
-const pendingDeleteLabel = () =>
-  (buttons.value ?? []).find((b) => b.id === pendingDeleteId.value)?.label ?? '';
 </script>
 
 <template>
@@ -289,23 +500,160 @@ const pendingDeleteLabel = () =>
       </div>
     </div>
 
-    <!-- Button list -->
-    <div class="btn-list">
-      <ButtonCard
-        v-for="btn in buttons"
-        :key="btn.id"
-        :button="btn"
-        @launch="launchButton"
-        @edit="openEdit"
-        @delete="requestDelete"
-      />
-      <div v-if="buttons && !buttons.length" class="empty-state">
-        No buttons yet. Press <strong>+</strong> to create one.
+    <!-- Two-column body -->
+    <div class="columns">
+
+      <!-- Left: Scene buttons -->
+      <div class="column column--scenes">
+        <div class="column-header">
+          <span class="column-title">Scenes</span>
+        </div>
+        <div class="btn-list">
+          <ButtonCard
+            v-for="btn in buttons"
+            :key="btn.id"
+            :button="btn"
+            @launch="launchButton"
+            @edit="openEdit"
+            @delete="requestDelete"
+          />
+          <div v-if="buttons && !buttons.length" class="empty-state">
+            No scenes yet. Press <strong>+</strong> to create one.
+          </div>
+        </div>
       </div>
+
+      <!-- Right: Music -->
+      <div class="column column--music">
+        <div class="column-header">
+          <span class="column-title">Music</span>
+          <button class="btn-add-small" title="New music" @click="openCreateMusic">
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="12" y1="5" x2="12" y2="19"/>
+              <line x1="5" y1="12" x2="19" y2="12"/>
+            </svg>
+          </button>
+        </div>
+
+        <!-- Track list -->
+        <div class="btn-list">
+          <MusicCard
+            v-for="m in musicButtons"
+            :key="m.id"
+            :button="m"
+            :is-playing="playingMusicId === m.id"
+            @play="playMusic"
+            @edit="openEditMusic"
+            @delete="requestDeleteMusic"
+          />
+          <div v-if="musicButtons && !musicButtons.length" class="empty-state">
+            No tracks yet. Press <strong>+</strong> to add one.
+          </div>
+        </div>
+
+        <!-- Inline YouTube player -->
+        <div class="music-player-area" :class="{ 'music-player-area--visible': !!musicEmbedSrc }">
+          <iframe
+            v-if="musicEmbedSrc"
+            ref="musicIframeEl"
+            :src="musicEmbedSrc"
+            class="music-iframe"
+            allow="autoplay; encrypted-media"
+            allowfullscreen
+            frameborder="0"
+            @load="onIframeLoad"
+          />
+          <div v-else class="music-player-placeholder">
+            <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.25">
+              <path d="M9 18V5l12-2v13"/>
+              <circle cx="6" cy="18" r="3"/>
+              <circle cx="18" cy="16" r="3"/>
+            </svg>
+          </div>
+        </div>
+
+        <!-- Player controls -->
+        <div class="player-controls" :class="{ 'player-controls--active': !!playingMusicId }">
+          <div class="now-playing">
+            <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 18V5l12-2v13"/>
+              <circle cx="6" cy="18" r="3"/>
+              <circle cx="18" cy="16" r="3"/>
+            </svg>
+            <span class="now-playing-label">{{ currentTrackLabel ?? 'Nothing playing' }}</span>
+          </div>
+          <div class="controls-row">
+            <!-- Pause / Resume -->
+            <button
+              class="ctrl-btn"
+              :title="isPaused ? 'Resume' : 'Pause'"
+              :disabled="!playingMusicId"
+              @click="togglePause"
+            >
+              <!-- Pause icon -->
+              <svg v-if="!isPaused" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+                <rect x="6" y="4" width="4" height="16" rx="1"/>
+                <rect x="14" y="4" width="4" height="16" rx="1"/>
+              </svg>
+              <!-- Resume icon -->
+              <svg v-else xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+                <polygon points="5 3 19 12 5 21 5 3"/>
+              </svg>
+            </button>
+
+            <!-- Stop -->
+            <button
+              class="ctrl-btn ctrl-btn--stop"
+              title="Stop"
+              :disabled="!playingMusicId"
+              @click="stopMusic"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                <rect x="4" y="4" width="16" height="16" rx="2"/>
+              </svg>
+            </button>
+
+            <!-- Mute -->
+            <button
+              class="ctrl-btn"
+              :title="isMuted ? 'Unmute' : 'Mute'"
+              :class="{ 'ctrl-btn--muted': isMuted }"
+              @click="toggleMute"
+            >
+              <svg v-if="!isMuted" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+              </svg>
+              <svg v-else xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+                <line x1="23" y1="9" x2="17" y2="15"/>
+                <line x1="17" y1="9" x2="23" y2="15"/>
+              </svg>
+            </button>
+
+            <!-- Volume slider -->
+            <div class="volume-wrap">
+              <input
+                class="volume-slider"
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                :value="volume"
+                @input="setVolume(Number(($event.target as HTMLInputElement).value))"
+                title="Volume"
+              />
+              <span class="volume-label">{{ isMuted ? 0 : volume }}%</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
     </div>
   </main>
 
-  <!-- Form modal -->
+  <!-- Scene form modal -->
   <ButtonFormModal
     :visible="formVisible"
     :monitors="monitors"
@@ -314,7 +662,7 @@ const pendingDeleteLabel = () =>
     @close="formVisible = false"
   />
 
-  <!-- Delete confirm -->
+  <!-- Scene delete confirm -->
   <ConfirmDialog
     :visible="confirmVisible"
     title="Delete button?"
@@ -324,9 +672,29 @@ const pendingDeleteLabel = () =>
     @confirm="confirmDelete"
     @cancel="cancelDelete"
   />
+
+  <!-- Music form modal -->
+  <MusicFormModal
+    :visible="musicFormVisible"
+    :initial="editingMusic"
+    @save="handleSaveMusic"
+    @close="musicFormVisible = false"
+  />
+
+  <!-- Music delete confirm -->
+  <ConfirmDialog
+    :visible="musicConfirmVisible"
+    title="Delete track?"
+    :message="`'${pendingDeleteMusicLabel()}' will be permanently removed.`"
+    confirm-label="Delete"
+    :danger="true"
+    @confirm="confirmDeleteMusic"
+    @cancel="cancelDeleteMusic"
+  />
 </template>
 
 <style scoped>
+/* ── Top bar ─────────────────────────────────────────────── */
 .topbar {
   display: flex;
   align-items: center;
@@ -379,11 +747,66 @@ const pendingDeleteLabel = () =>
   border-color: #2a55b8;
 }
 
+/* ── Two-column layout ───────────────────────────────────── */
+.columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  flex: 1;
+  min-height: 0;
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.column--scenes {
+  border-right: 1px solid rgba(0,0,0,0.08);
+}
+
+.column-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 18px 6px;
+  gap: 8px;
+}
+
+.column-title {
+  font-size: 0.78em;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: #999;
+}
+
+.btn-add-small {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  background: #396cd8;
+  color: #fff;
+  border-color: #396cd8;
+}
+
+.btn-add-small:hover {
+  background: #2a55b8;
+  border-color: #2a55b8;
+}
+
+/* ── Shared list ─────────────────────────────────────────── */
 .btn-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 16px 18px;
+  padding: 8px 12px;
+  overflow-y: auto;
+  flex: 1;
 }
 
 .empty-state {
@@ -391,6 +814,139 @@ const pendingDeleteLabel = () =>
   font-size: 0.9em;
   text-align: center;
   padding: 32px 0;
+}
+
+/* ── Inline music player ─────────────────────────────────── */
+.music-player-area {
+  flex-shrink: 0;
+  height: 160px;
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-top: 1px solid rgba(0,0,0,0.10);
+  transition: height 0.2s;
+  overflow: hidden;
+}
+
+.music-iframe {
+  width: 100%;
+  height: 100%;
+  display: block;
+  border: none;
+}
+
+.music-player-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  width: 100%;
+  height: 100%;
+}
+
+/* ── Player controls ─────────────────────────────────────── */
+.player-controls {
+  padding: 10px 12px 12px;
+  border-top: 1px solid rgba(0,0,0,0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: rgba(0,0,0,0.015);
+}
+
+.player-controls--active .now-playing-label {
+  color: #22a84a;
+}
+
+.now-playing {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #888;
+}
+
+.now-playing-label {
+  font-size: 0.8em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.controls-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ctrl-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 7px;
+  flex-shrink: 0;
+}
+
+.ctrl-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.ctrl-btn--stop {
+  color: #d84646;
+}
+
+.ctrl-btn--stop:hover:not(:disabled) {
+  border-color: #d84646;
+  background: rgba(216,70,70,0.1);
+}
+
+.ctrl-btn--muted {
+  color: #d84646;
+}
+
+.volume-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+}
+
+.volume-slider {
+  flex: 1;
+  height: 4px;
+  accent-color: #396cd8;
+  cursor: pointer;
+  padding: 0;
+  border: none;
+  box-shadow: none;
+  background: transparent;
+}
+
+.volume-label {
+  font-size: 0.75em;
+  color: #888;
+  min-width: 32px;
+  text-align: right;
+}
+
+/* ── Dark mode ───────────────────────────────────────────── */
+@media (prefers-color-scheme: dark) {
+  .column--scenes {
+    border-right-color: rgba(255,255,255,0.08);
+  }
+
+  .topbar {
+    border-bottom-color: rgba(255,255,255,0.08);
+  }
+
+  .player-controls {
+    background: rgba(255,255,255,0.03);
+    border-top-color: rgba(255,255,255,0.08);
+  }
 }
 </style>
 <style>
@@ -415,18 +971,7 @@ const pendingDeleteLabel = () =>
   padding-top: 0;
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
-}
-
-.logo {
-  height: 6em;
-  padding: 1.5em;
-  will-change: filter;
-  transition: 0.75s;
-}
-
-.logo.tauri:hover {
-  filter: drop-shadow(0 0 2em #24c8db);
+  min-height: 100%;
 }
 
 .row {
@@ -479,10 +1024,6 @@ button {
   outline: none;
 }
 
-#greet-input {
-  margin-right: 5px;
-}
-
 @media (prefers-color-scheme: dark) {
   :root {
     color: #f6f6f6;
@@ -502,5 +1043,4 @@ button {
     background-color: #0f0f0f69;
   }
 }
-
 </style>

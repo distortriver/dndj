@@ -12,3 +12,9 @@ export interface LinkButton {
   monitorIndex: number;
   fullscreen: boolean;
 }
+
+export interface MusicButton {
+  id: string;
+  label: string;
+  youtubeUrl: string;
+}
