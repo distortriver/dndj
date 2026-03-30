@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { onMounted, onUnmounted, ref } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { availableMonitors } from '@tauri-apps/api/window';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { load } from '@tauri-apps/plugin-store';
+import { save as dialogSave, open as dialogOpen } from '@tauri-apps/plugin-dialog';
+import { writeTextFile, readTextFile } from '@tauri-apps/plugin-fs';
 import type { LinkButton, Monitor } from './types';
 import ButtonCard from './components/ButtonCard.vue';
 import ButtonFormModal from './components/ButtonFormModal.vue';
@@ -15,23 +18,31 @@ async function refreshMonitors() {
   monitors.value = (await availableMonitors()) as Monitor[];
 }
 
-// ── Persistent buttons (localStorage) ────────────────────
-const STORAGE_KEY = 'dndj_buttons';
+// ── Persistent buttons (tauri-plugin-store) ───────────────
+const STORE_FILE = 'dndj.json';
+const STORE_KEY = 'buttons';
 
-function loadButtons(): LinkButton[] {
+async function loadButtons(): Promise<LinkButton[]> {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as LinkButton[]) : [];
+    const store = await load(STORE_FILE);
+    const val = await store.get<LinkButton[]>(STORE_KEY);
+    return val ?? [];
   } catch {
     return [];
   }
 }
 
-function saveButtons(btns: LinkButton[]) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(btns));
+async function saveButtons(btns: LinkButton[]) {
+  try {
+    const store = await load(STORE_FILE);
+    await store.set(STORE_KEY, btns);
+    await store.save();
+  } catch (e) {
+    console.error('Failed to save buttons:', e);
+  }
 }
 
-const buttons = ref<LinkButton[]>(loadButtons());
+const buttons = ref<LinkButton[]>();
 
 function generateId(): string {
   return Date.now().toString(36) + Math.random().toString(36).slice(2);
@@ -51,16 +62,16 @@ function openEdit(btn: LinkButton) {
   formVisible.value = true;
 }
 
-function handleSave(data: Omit<LinkButton, 'id'>) {
+async function handleSave(data: Omit<LinkButton, 'id'>) {
   if (editingButton.value) {
-    const idx = buttons.value.findIndex((b) => b.id === editingButton.value!.id);
+    const idx = buttons.value!.findIndex((b) => b.id === editingButton.value!.id);
     if (idx !== -1) {
-      buttons.value[idx] = { ...data, id: editingButton.value.id };
+      buttons.value![idx] = { ...data, id: editingButton.value.id };
     }
   } else {
-    buttons.value.push({ ...data, id: generateId() });
+    buttons.value!.push({ ...data, id: generateId() });
   }
-  saveButtons(buttons.value);
+  await saveButtons(buttons.value!);
   formVisible.value = false;
 }
 
@@ -73,10 +84,10 @@ function requestDelete(btn: LinkButton) {
   confirmVisible.value = true;
 }
 
-function confirmDelete() {
+async function confirmDelete() {
   if (pendingDeleteId.value) {
-    buttons.value = buttons.value.filter((b) => b.id !== pendingDeleteId.value);
-    saveButtons(buttons.value);
+    buttons.value = buttons.value!.filter((b) => b.id !== pendingDeleteId.value);
+    await saveButtons(buttons.value);
   }
   confirmVisible.value = false;
   pendingDeleteId.value = null;
@@ -85,6 +96,43 @@ function confirmDelete() {
 function cancelDelete() {
   confirmVisible.value = false;
   pendingDeleteId.value = null;
+}
+
+// ── Export / Import ────────────────────────────────────────
+async function exportButtons() {
+  const path = await dialogSave({
+    title: 'Export buttons',
+    defaultPath: 'dndj-buttons.json',
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+  });
+  if (!path) return;
+  await writeTextFile(path, JSON.stringify(buttons.value ?? [], null, 2));
+}
+
+async function importButtons() {
+  const path = await dialogOpen({
+    title: 'Import buttons',
+    multiple: false,
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+  });
+  if (!path) return;
+  try {
+    const text = await readTextFile(path as string);
+    const parsed = JSON.parse(text) as LinkButton[];
+    if (!Array.isArray(parsed)) throw new Error('Invalid format');
+    // Merge: overwrite existing by id, append new ones
+    const map = new Map((buttons.value ?? []).map((b) => [b.id, b]));
+    for (const btn of parsed) {
+      if (btn.id && typeof btn.label === 'string' && typeof btn.url === 'string') {
+        map.set(btn.id, btn);
+      }
+    }
+    buttons.value = [...map.values()];
+    await saveButtons(buttons.value);
+  } catch (e) {
+    console.error('Import failed:', e);
+    alert('Import failed: invalid JSON file.');
+  }
 }
 
 // ── Window launcher ───────────────────────────────────────
@@ -103,6 +151,7 @@ async function launchButton(btn: LinkButton) {
   if (existing) {
     try {
       await invoke('navigate_webview', { label, url: btn.url });
+      await existing.setFullscreen(btn.fullscreen);
       await existing.setFocus();
     } catch (e) {
       console.error('navigate failed, recreating window:', e);
@@ -137,14 +186,70 @@ async function launchButton(btn: LinkButton) {
   win.once('tauri://destroyed', () => viewerWindows.delete(monitorIndex));
 }
 
+// ── Monitor change detection ───────────────────────────────
+// Serialise a monitor list to a stable string for change detection.
+function monitorKey(ms: Monitor[]): string {
+  return ms
+    .map((m) => `${m.name}:${m.position.x},${m.position.y}:${m.size.width}x${m.size.height}`)
+    .sort()
+    .join('|');
+}
+
+async function handleMonitorChange(next: Monitor[]) {
+  const prev = monitors.value;
+  monitors.value = next;
+
+  // Close viewer windows whose target monitor index no longer exists
+  // or whose monitor position has changed (different physical display).
+  for (const [idx, win] of viewerWindows) {
+    const prevMon = prev[idx];
+    const nextMon = next[idx];
+    const monitorGone =
+      !nextMon ||
+      (prevMon &&
+        (prevMon.position.x !== nextMon.position.x ||
+          prevMon.position.y !== nextMon.position.y));
+
+    if (monitorGone) {
+      try {
+        await win.close();
+      } catch {
+        // already closed
+      }
+      viewerWindows.delete(idx);
+    }
+  }
+}
+
+let monitorPollId: ReturnType<typeof setInterval> | null = null;
+
 // ── Lifecycle ─────────────────────────────────────────────
 onMounted(async () => {
+  buttons.value = await loadButtons();
   monitors.value = (await availableMonitors()) as Monitor[];
+
+  // Poll for monitor changes every 2 seconds.
+  let lastKey = monitorKey(monitors.value);
+  monitorPollId = setInterval(async () => {
+    const next = (await availableMonitors()) as Monitor[];
+    const key = monitorKey(next);
+    if (key !== lastKey) {
+      lastKey = key;
+      await handleMonitorChange(next);
+    }
+  }, 2000);
+});
+
+onUnmounted(() => {
+  if (monitorPollId !== null) {
+    clearInterval(monitorPollId);
+    monitorPollId = null;
+  }
 });
 
 // Computed label for delete dialog
 const pendingDeleteLabel = () =>
-  buttons.value.find((b) => b.id === pendingDeleteId.value)?.label ?? '';
+  (buttons.value ?? []).find((b) => b.id === pendingDeleteId.value)?.label ?? '';
 </script>
 
 <template>
@@ -159,6 +264,20 @@ const pendingDeleteLabel = () =>
             <polyline points="23 4 23 10 17 10"/>
             <polyline points="1 20 1 14 7 14"/>
             <path d="M3.51 9a9 9 0 0 1 14.36-3.36L23 10M1 14l5.13 4.36A9 9 0 0 0 20.49 15"/>
+          </svg>
+        </button>
+        <button class="btn-icon-toolbar" title="Import buttons" @click="importButtons">
+          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+        </button>
+        <button class="btn-icon-toolbar" title="Export buttons" @click="exportButtons">
+          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="17 8 12 3 7 8"/>
+            <line x1="12" y1="3" x2="12" y2="15"/>
           </svg>
         </button>
         <button class="btn-add" title="New button" @click="openCreate">
@@ -180,7 +299,7 @@ const pendingDeleteLabel = () =>
         @edit="openEdit"
         @delete="requestDelete"
       />
-      <div v-if="!buttons.length" class="empty-state">
+      <div v-if="buttons && !buttons.length" class="empty-state">
         No buttons yet. Press <strong>+</strong> to create one.
       </div>
     </div>
@@ -238,7 +357,8 @@ const pendingDeleteLabel = () =>
 }
 
 .btn-refresh,
-.btn-add {
+.btn-add,
+.btn-icon-toolbar {
   display: flex;
   align-items: center;
   justify-content: center;
