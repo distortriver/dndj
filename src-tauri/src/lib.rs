@@ -1,12 +1,49 @@
 use tauri::Manager;
 use std::path::PathBuf;
+use std::io::{Read, Write};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use serde::{Deserialize, Serialize};
 
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
+// ── Shared data types (mirror the TypeScript types) ───────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LinkButton {
+    id: String,
+    label: String,
+    url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image_mode: Option<bool>,
+    monitor_index: u32,
+    fullscreen: bool,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MusicButton {
+    id: String,
+    label: String,
+    youtube_url: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportData {
+    buttons: Vec<LinkButton>,
+    music_buttons: Vec<MusicButton>,
+}
+
+/// Result returned to the frontend after a successful import.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportResult {
+    buttons: Vec<LinkButton>,
+    music_buttons: Vec<MusicButton>,
+}
+
+// ── Basic commands ────────────────────────────────────────────────────────────
 
 #[tauri::command]
 fn navigate_webview(
@@ -22,8 +59,6 @@ fn navigate_webview(
 }
 
 /// Copy a local image file into the app data directory and return the stored path.
-/// `src_path` is the original file path chosen by the user.
-/// `file_name` is the desired storage filename (should include extension).
 #[tauri::command]
 fn save_scene_image(
     app: tauri::AppHandle,
@@ -53,8 +88,7 @@ fn delete_scene_image(path: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Read any local image file and return its contents as a base64-encoded string
-/// along with its MIME type, so the frontend can build a data: URL for preview.
+/// Read any local image file and return its contents as a base64 data: URL.
 #[tauri::command]
 fn read_image_as_base64(path: String) -> Result<String, String> {
     let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
@@ -75,6 +109,189 @@ fn read_image_as_base64(path: String) -> Result<String, String> {
     Ok(format!("data:{};base64,{}", mime, encoded))
 }
 
+// ── ZIP export ────────────────────────────────────────────────────────────────
+
+/// Export all buttons and their images to a `.dndj` ZIP archive at `dest_path`.
+/// `buttons_json` is the full JSON string of the current `ExportData` object
+/// (serialised on the JS side so we don't need to re-read the store from Rust).
+#[tauri::command]
+fn export_zip(
+    dest_path: String,
+    buttons_json: String,
+) -> Result<(), String> {
+    // Parse to validate + re-serialize canonically
+    let mut data: ExportData = serde_json::from_str(&buttons_json)
+        .map_err(|e| format!("Invalid export data: {}", e))?;
+
+    // Collect unique image paths that actually exist on disk
+    let mut image_paths: Vec<(String /* original abs path */, String /* archive name */)> = Vec::new();
+    for btn in &mut data.buttons {
+        if btn.image_mode == Some(true) {
+            if let Some(ref abs_path) = btn.image_path.clone() {
+                let p = std::path::Path::new(abs_path);
+                if p.exists() {
+                    // Store image under images/<filename> inside the ZIP
+                    let file_name = p.file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("image.png")
+                        .to_string();
+                    let archive_name = format!("images/{}", file_name);
+                    // Update the stored path to the archive-relative name
+                    btn.image_path = Some(archive_name.clone());
+                    image_paths.push((abs_path.clone(), archive_name));
+                } else {
+                    // File missing — clear the path so the import won't reference it
+                    btn.image_path = None;
+                    btn.image_mode = Some(false);
+                }
+            }
+        }
+    }
+
+    // Serialise the (possibly updated) data
+    let json_bytes = serde_json::to_vec_pretty(&data)
+        .map_err(|e| format!("Serialisation error: {}", e))?;
+
+    // Create the ZIP file
+    let file = std::fs::File::create(&dest_path)
+        .map_err(|e| format!("Cannot create file: {}", e))?;
+    let mut zip = zip::ZipWriter::new(file);
+
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .unix_permissions(0o644);
+
+    // Write buttons.json
+    zip.start_file("buttons.json", options)
+        .map_err(|e| format!("ZIP error: {}", e))?;
+    zip.write_all(&json_bytes)
+        .map_err(|e| format!("ZIP write error: {}", e))?;
+
+    // Write each image
+    for (abs_path, archive_name) in &image_paths {
+        let img_bytes = std::fs::read(abs_path)
+            .map_err(|e| format!("Cannot read image '{}': {}", abs_path, e))?;
+        zip.start_file(archive_name, options)
+            .map_err(|e| format!("ZIP error: {}", e))?;
+        zip.write_all(&img_bytes)
+            .map_err(|e| format!("ZIP write error: {}", e))?;
+    }
+
+    zip.finish().map_err(|e| format!("ZIP finish error: {}", e))?;
+    Ok(())
+}
+
+// ── ZIP import ────────────────────────────────────────────────────────────────
+
+/// Import a `.dndj` ZIP archive.
+/// Extracts images into `<AppData>/scene_images/`, rewrites `imagePath` to the
+/// new absolute path, and returns the parsed data for the frontend to merge.
+#[tauri::command]
+fn import_zip(
+    app: tauri::AppHandle,
+    src_path: String,
+) -> Result<ImportResult, String> {
+    let file = std::fs::File::open(&src_path)
+        .map_err(|e| format!("Cannot open file: {}", e))?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|e| format!("Invalid ZIP archive: {}", e))?;
+
+    // ── 1. Read and parse buttons.json ────────────────────────────────────────
+    let json_bytes = {
+        let mut entry = archive.by_name("buttons.json")
+            .map_err(|_| "Archive does not contain buttons.json".to_string())?;
+        let mut buf = Vec::new();
+        entry.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+        buf
+    };
+    let mut data: ExportData = serde_json::from_slice(&json_bytes)
+        .map_err(|e| format!("Invalid buttons.json: {}", e))?;
+
+    // ── 2. Extract images ─────────────────────────────────────────────────────
+    let images_dir: PathBuf = {
+        let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+        let d = data_dir.join("scene_images");
+        std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+        d
+    };
+
+    // Build a map: archive_name → absolute dest path
+    let mut extracted: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
+        let name = entry.name().to_string();
+        if name.starts_with("images/") && !name.ends_with('/') {
+            let file_name = std::path::Path::new(&name)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("image.png")
+                .to_string();
+
+            // Avoid collisions: if a file with the same name already exists
+            // in scene_images, generate a fresh unique name.
+            let dest_name = unique_file_name(&images_dir, &file_name);
+            let dest_path = images_dir.join(&dest_name);
+
+            let mut out = std::fs::File::create(&dest_path)
+                .map_err(|e| format!("Cannot write image: {}", e))?;
+            std::io::copy(&mut entry, &mut out)
+                .map_err(|e| format!("Cannot extract image: {}", e))?;
+
+            extracted.insert(
+                name.clone(),
+                dest_path.to_str().unwrap_or("").to_string(),
+            );
+        }
+    }
+
+    // ── 3. Rewrite imagePath in buttons ───────────────────────────────────────
+    for btn in &mut data.buttons {
+        if btn.image_mode == Some(true) {
+            if let Some(ref archive_name) = btn.image_path.clone() {
+                if let Some(abs) = extracted.get(archive_name) {
+                    btn.image_path = Some(abs.clone());
+                } else {
+                    // Image was listed but not found in archive
+                    btn.image_path = None;
+                    btn.image_mode = Some(false);
+                }
+            }
+        }
+    }
+
+    Ok(ImportResult {
+        buttons: data.buttons,
+        music_buttons: data.music_buttons,
+    })
+}
+
+/// Return a filename that does not yet exist in `dir`.
+/// If `name` is free, return it unchanged; otherwise append a counter.
+fn unique_file_name(dir: &std::path::Path, name: &str) -> String {
+    let p = dir.join(name);
+    if !p.exists() {
+        return name.to_string();
+    }
+    let stem = std::path::Path::new(name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("image");
+    let ext = std::path::Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("png");
+    for i in 1u32.. {
+        let candidate = format!("{}-{}.{}", stem, i, ext);
+        if !dir.join(&candidate).exists() {
+            return candidate;
+        }
+    }
+    unreachable!()
+}
+
+// ── App entry ─────────────────────────────────────────────────────────────────
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -83,11 +300,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .invoke_handler(tauri::generate_handler![
-            greet,
             navigate_webview,
             save_scene_image,
             delete_scene_image,
-            read_image_as_base64
+            read_image_as_base64,
+            export_zip,
+            import_zip,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

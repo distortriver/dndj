@@ -5,7 +5,7 @@ import { availableMonitors } from '@tauri-apps/api/window';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { load } from '@tauri-apps/plugin-store';
 import { save as dialogSave, open as dialogOpen } from '@tauri-apps/plugin-dialog';
-import { writeTextFile, readTextFile } from '@tauri-apps/plugin-fs';
+
 import type { LinkButton, Monitor, MusicButton } from './types';
 import ButtonCard from './components/ButtonCard.vue';
 import ButtonFormModal from './components/ButtonFormModal.vue';
@@ -204,41 +204,42 @@ interface ExportData {
 async function exportButtons() {
   const path = await dialogSave({
     title: 'Export buttons',
-    defaultPath: 'dndj-buttons.json',
-    filters: [{ name: 'JSON', extensions: ['json'] }],
+    defaultPath: 'dndj-export.dndj',
+    filters: [{ name: 'DnDj archive', extensions: ['dndj'] }],
   });
   if (!path) return;
   const data: ExportData = {
     buttons: buttons.value ?? [],
     musicButtons: musicButtons.value ?? [],
   };
-  await writeTextFile(path, JSON.stringify(data, null, 2));
+  try {
+    await invoke('export_zip', {
+      destPath: path,
+      buttonsJson: JSON.stringify(data),
+    });
+  } catch (e) {
+    console.error('Export failed:', e);
+    alert('Export failed: ' + e);
+  }
 }
 
 async function importButtons() {
   const path = await dialogOpen({
     title: 'Import buttons',
     multiple: false,
-    filters: [{ name: 'JSON', extensions: ['json'] }],
+    filters: [{ name: 'DnDj archive', extensions: ['dndj'] }],
   });
   if (!path) return;
   try {
-    const text = await readTextFile(path as string);
-    const parsed = JSON.parse(text);
-
-    // Support both the new combined format and the old plain array format
-    const rawButtons: unknown[] = Array.isArray(parsed)
-      ? parsed
-      : Array.isArray(parsed?.buttons) ? parsed.buttons : [];
-    const rawMusic: unknown[] = Array.isArray(parsed?.musicButtons)
-      ? parsed.musicButtons
-      : [];
+    const result = await invoke<{ buttons: LinkButton[]; musicButtons: MusicButton[] }>(
+      'import_zip',
+      { srcPath: path as string },
+    );
 
     // Merge scene buttons
     const btnMap = new Map((buttons.value ?? []).map((b) => [b.id, b]));
-    for (const btn of rawButtons) {
-      const b = btn as LinkButton;
-      if (b.id && typeof b.label === 'string' && typeof b.url === 'string') {
+    for (const b of result.buttons) {
+      if (b.id && typeof b.label === 'string') {
         btnMap.set(b.id, b);
       }
     }
@@ -247,8 +248,7 @@ async function importButtons() {
 
     // Merge music buttons
     const musicMap = new Map((musicButtons.value ?? []).map((b) => [b.id, b]));
-    for (const btn of rawMusic) {
-      const b = btn as MusicButton;
+    for (const b of result.musicButtons) {
       if (b.id && typeof b.label === 'string' && typeof b.youtubeUrl === 'string') {
         musicMap.set(b.id, b);
       }
@@ -257,7 +257,7 @@ async function importButtons() {
     await saveMusicButtons(musicButtons.value);
   } catch (e) {
     console.error('Import failed:', e);
-    alert('Import failed: invalid JSON file.');
+    alert('Import failed: ' + e);
   }
 }
 
