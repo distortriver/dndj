@@ -359,26 +359,26 @@ function extractVideoId(url: string): string | null {
 /** Build a youtube-nocookie embed URL with JS API enabled */
 function buildEmbedUrl(videoId: string): string {
   // enablejsapi=1  — required for postMessage control
-  // mute=0         — start unmuted; volume applied after load
+  // mute=1         — start muted to avoid volume blast; we unmute after setting volume
   // autoplay=1     — start playing immediately
   // rel=0          — no related videos at end
   return (
     `https://www.youtube-nocookie.com/embed/${videoId}` +
-    `?enablejsapi=1&autoplay=1&mute=0&controls=1&rel=0`
+    `?enablejsapi=1&autoplay=1&mute=1&controls=1&rel=0`
   );
 }
 
-/** Called once the iframe fires onload — apply initial volume */
+/** Called once the iframe fires onload — apply initial volume then unmute */
 function onIframeLoad() {
-  // Give the player a moment to initialise before sending commands
+  // Set the correct volume first, then unmute — this prevents the brief full-volume blast
   setTimeout(() => {
+    ytCmd('setVolume', [volume.value]);
     if (isMuted.value) {
       ytCmd('mute');
     } else {
       ytCmd('unMute');
-      ytCmd('setVolume', [volume.value]);
     }
-  }, 800);
+  }, 300);
 }
 
 function playMusic(btn: MusicButton) {
