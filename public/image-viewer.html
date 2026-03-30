@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' asset: http://asset.localhost data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+  <title>Scene Viewer</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%; height: 100%;
+      background: #000;
+      overflow: hidden;
+      user-select: none;
+    }
+    #scene-img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      object-position: center;
+    }
+  </style>
+</head>
+<body>
+  <img id="scene-img" src="" alt="Scene" />
+  <script>
+    (function () {
+      const params = new URLSearchParams(window.location.search);
+      const raw = params.get('src');
+      if (!raw) return;
+
+      let filePath;
+      try { filePath = atob(raw); } catch { filePath = decodeURIComponent(raw); }
+
+      // Use the Tauri convertFileSrc helper which properly builds asset:// or
+      // http://asset.localhost URLs depending on the platform.
+      // In a plain HTML file loaded by Tauri, the global __TAURI__ object is available
+      // when withGlobalTauri is true, but we can also build the URL ourselves:
+      // Windows: http://asset.localhost/C:/path/to/file
+      // Unix:    asset://localhost/path/to/file
+      function convertFileSrc(path) {
+        // Detect if running on Windows by checking path format
+        const isWindows = /^[A-Za-z]:[\\/]/.test(path);
+        if (isWindows) {
+          // Windows path: C:\foo\bar.png -> http://asset.localhost/C:/foo/bar.png
+          const normalized = path.replace(/\\/g, '/');
+          return 'http://asset.localhost/' + normalized;
+        } else {
+          return 'asset://localhost' + path;
+        }
+      }
+
+      document.getElementById('scene-img').src = convertFileSrc(filePath);
+    })();
+  </script>
+</body>
+</html>
