@@ -8,7 +8,12 @@ export interface Monitor {
 export interface LinkButton {
   id: string;
   label: string;
+  /** Web URL (used when imageMode is false / absent) */
   url: string;
+  /** Absolute path to a locally stored image (used when imageMode is true) */
+  imagePath?: string;
+  /** Whether this button opens a local image instead of a URL */
+  imageMode?: boolean;
   monitorIndex: number;
   fullscreen: boolean;
 }

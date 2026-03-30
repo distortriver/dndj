@@ -1,5 +1,11 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { ref, watch, onMounted, onUnmounted } from 'vue';
+import { invoke } from '@tauri-apps/api/core';
+import { convertFileSrc } from '@tauri-apps/api/core';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
+import type { DragDropEvent } from '@tauri-apps/api/webview';
+import type { UnlistenFn } from '@tauri-apps/api/event';
+import { open as dialogOpen } from '@tauri-apps/plugin-dialog';
 import type { LinkButton, Monitor } from '../types';
 
 const props = defineProps<{
@@ -18,34 +24,178 @@ const url = ref('');
 const monitorIndex = ref(0);
 const fullscreen = ref(true);
 
+// Image mode state
+const imageMode = ref(false);
+/** The absolute path of the PENDING image (not yet saved to app data dir). */
+const pendingImagePath = ref<string | null>(null);
+/** Preview asset URL shown in the drop zone. */
+const previewSrc = ref<string | null>(null);
+/** Stored path from a previous save (editing mode). */
+const existingImagePath = ref<string | null>(null);
+
+const isDragOver = ref(false);
+
 function reset() {
   if (props.initial) {
     label.value = props.initial.label;
-    url.value = props.initial.url;
+    url.value = props.initial.url ?? '';
     monitorIndex.value = props.initial.monitorIndex;
     fullscreen.value = props.initial.fullscreen;
+    imageMode.value = props.initial.imageMode ?? false;
+    existingImagePath.value = props.initial.imagePath ?? null;
+    pendingImagePath.value = null;
+    // Show preview for existing stored image using convertFileSrc
+    previewSrc.value = props.initial.imagePath
+      ? convertFileSrc(props.initial.imagePath)
+      : null;
   } else {
     label.value = '';
     url.value = '';
     monitorIndex.value = 0;
     fullscreen.value = true;
+    imageMode.value = false;
+    pendingImagePath.value = null;
+    previewSrc.value = null;
+    existingImagePath.value = null;
   }
+  isDragOver.value = false;
 }
 
 watch(() => props.visible, (v) => {
   if (v) reset();
 });
 
-function submit() {
-  const trimmedUrl = url.value.trim();
-  const trimmedLabel = label.value.trim();
-  if (!trimmedUrl || !trimmedLabel) return;
-  emit('save', {
-    label: trimmedLabel,
-    url: trimmedUrl,
-    monitorIndex: monitorIndex.value,
-    fullscreen: fullscreen.value,
+// ── Image picking ─────────────────────────────────────────
+
+function isValidImageType(name: string): boolean {
+  return /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(name);
+}
+
+async function pickImage() {
+  const result = await dialogOpen({
+    title: 'Select image',
+    multiple: false,
+    filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg'] }],
   });
+  if (!result) return;
+  loadImagePreview(result as string);
+}
+
+/**
+ * Store the pending path and build a preview URL using Tauri's asset protocol.
+ * convertFileSrc() returns the correct URL for the current platform:
+ *   Windows → http://asset.localhost/C:/path/to/file
+ *   macOS/Linux → asset://localhost/path/to/file
+ */
+function loadImagePreview(filePath: string) {
+  pendingImagePath.value = filePath;
+  existingImagePath.value = null; // new pick replaces existing
+  previewSrc.value = convertFileSrc(filePath);
+}
+
+// ── Drag-and-drop via getCurrentWebview().onDragDropEvent ─
+// The correct Tauri v2 API; separate events for enter/over/drop/leave.
+
+let unlistenDragDrop: UnlistenFn | null = null;
+
+onMounted(async () => {
+  unlistenDragDrop = await getCurrentWebview().onDragDropEvent((event: { payload: DragDropEvent }) => {
+    if (!props.visible || !imageMode.value) return;
+    const payload = event.payload;
+    if (payload.type === 'enter') {
+      isDragOver.value = true;
+    } else if (payload.type === 'over') {
+      isDragOver.value = true;
+    } else if (payload.type === 'leave') {
+      isDragOver.value = false;
+    } else if (payload.type === 'drop') {
+      isDragOver.value = false;
+      const imagePath = payload.paths.find((p) => isValidImageType(p));
+      if (imagePath) {
+        loadImagePreview(imagePath);
+      }
+    }
+  });
+});
+
+onUnmounted(() => {
+  unlistenDragDrop?.();
+  unlistenDragDrop = null;
+});
+
+// DOM drag events — needed to prevent browser default behavior
+function onDragOver(e: DragEvent) {
+  e.preventDefault();
+}
+
+function onDragLeave() {
+  // visual state handled by Tauri event
+}
+
+function onDrop(e: DragEvent) {
+  e.preventDefault();
+}
+
+function clearImage() {
+  pendingImagePath.value = null;
+  previewSrc.value = null;
+  existingImagePath.value = null;
+}
+
+// ── Submission ────────────────────────────────────────────
+
+async function submit() {
+  const trimmedLabel = label.value.trim();
+  if (!trimmedLabel) return;
+
+  if (imageMode.value) {
+    const srcPath = pendingImagePath.value;
+    let finalImagePath = existingImagePath.value;
+
+    if (srcPath) {
+      const ext = srcPath.split(/[/\\]/).pop()?.split('.').pop() ?? 'png';
+      const fileName = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+      try {
+        finalImagePath = await invoke<string>('save_scene_image', {
+          srcPath,
+          fileName,
+        });
+      } catch (e) {
+        console.error('Failed to save image:', e);
+        return;
+      }
+    }
+
+    if (!finalImagePath) return;
+
+    emit('save', {
+      label: trimmedLabel,
+      url: '',
+      imagePath: finalImagePath,
+      imageMode: true,
+      monitorIndex: monitorIndex.value,
+      fullscreen: fullscreen.value,
+    });
+  } else {
+    const trimmedUrl = url.value.trim();
+    if (!trimmedUrl) return;
+    emit('save', {
+      label: trimmedLabel,
+      url: trimmedUrl,
+      imagePath: undefined,
+      imageMode: false,
+      monitorIndex: monitorIndex.value,
+      fullscreen: fullscreen.value,
+    });
+  }
+}
+
+function isSubmitDisabled() {
+  if (!label.value.trim()) return true;
+  if (imageMode.value) {
+    return !pendingImagePath.value && !existingImagePath.value;
+  }
+  return !url.value.trim();
 }
 
 function onOverlayClick(e: MouseEvent) {
@@ -61,18 +211,39 @@ function onOverlayClick(e: MouseEvent) {
       <div class="modal" role="dialog" aria-modal="true">
         <h2 class="modal-title">{{ props.initial ? 'Edit Button' : 'New Button' }}</h2>
 
+        <!-- Label -->
         <div class="form-group">
           <label for="btn-label">Label</label>
           <input
             id="btn-label"
             v-model="label"
             type="text"
-            placeholder="My Site"
+            placeholder="My Scene"
             autocomplete="off"
           />
         </div>
 
+        <!-- Mode tabs -->
         <div class="form-group">
+          <label>Source</label>
+          <div class="mode-tabs">
+            <button
+              type="button"
+              class="mode-tab"
+              :class="{ 'mode-tab--active': !imageMode }"
+              @click="imageMode = false"
+            >URL</button>
+            <button
+              type="button"
+              class="mode-tab"
+              :class="{ 'mode-tab--active': imageMode }"
+              @click="imageMode = true"
+            >Image</button>
+          </div>
+        </div>
+
+        <!-- URL input -->
+        <div v-if="!imageMode" class="form-group">
           <label for="btn-url">URL</label>
           <input
             id="btn-url"
@@ -83,6 +254,55 @@ function onOverlayClick(e: MouseEvent) {
           />
         </div>
 
+        <!-- Image drop zone -->
+        <div v-else class="form-group">
+          <label>Image file</label>
+          <div
+            class="drop-zone"
+            :class="{ 'drop-zone--over': isDragOver, 'drop-zone--filled': previewSrc || existingImagePath }"
+            @dragover="onDragOver"
+            @dragleave="onDragLeave"
+            @drop="onDrop"
+            @click="pickImage"
+          >
+            <!-- Preview -->
+            <img
+              v-if="previewSrc"
+              :src="previewSrc"
+              class="drop-preview"
+              alt="Preview"
+            />
+            <div v-else-if="existingImagePath" class="drop-hint">
+              <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>
+              </svg>
+              <span>Image stored</span>
+              <span class="drop-hint-sub">Click or drag to replace</span>
+            </div>
+            <div v-else class="drop-hint">
+              <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>
+              </svg>
+              <span>Drop an image here</span>
+              <span class="drop-hint-sub">or click to browse</span>
+            </div>
+            <!-- Clear button -->
+            <button
+              v-if="previewSrc || existingImagePath"
+              type="button"
+              class="drop-clear"
+              title="Remove image"
+              @click.stop="clearImage"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="18" y1="6" x2="6" y2="18"/>
+                <line x1="6" y1="6" x2="18" y2="18"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Monitor -->
         <div class="form-group">
           <label>Monitor</label>
           <div class="monitor-pills">
@@ -100,6 +320,7 @@ function onOverlayClick(e: MouseEvent) {
           </div>
         </div>
 
+        <!-- Fullscreen toggle -->
         <div class="form-group form-group--row">
           <label for="btn-fullscreen">Fullscreen</label>
           <button
@@ -114,12 +335,13 @@ function onOverlayClick(e: MouseEvent) {
           </button>
         </div>
 
+        <!-- Actions -->
         <div class="modal-actions">
           <button type="button" class="btn-secondary" @click="emit('close')">Cancel</button>
           <button
             type="button"
             class="btn-primary"
-            :disabled="!label.trim() || !url.trim()"
+            :disabled="isSubmitDisabled()"
             @click="submit"
           >
             {{ props.initial ? 'Save' : 'Create' }}
@@ -145,7 +367,7 @@ function onOverlayClick(e: MouseEvent) {
   background: #fff;
   border-radius: 12px;
   padding: 28px 32px;
-  width: 420px;
+  width: 440px;
   max-width: calc(100vw - 40px);
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.22);
   display: flex;
@@ -192,6 +414,102 @@ input:focus {
   outline: none;
 }
 
+/* ── Mode tabs ───────────────────────────────────────────── */
+.mode-tabs {
+  display: flex;
+  gap: 6px;
+}
+
+.mode-tab {
+  padding: 0.3em 1em;
+  font-size: 0.85em;
+  border-radius: 999px;
+  border: 1px solid #ccc;
+  box-shadow: none;
+  cursor: pointer;
+  background: transparent;
+}
+
+.mode-tab--active {
+  background: #396cd8;
+  color: #fff;
+  border-color: #396cd8;
+}
+
+/* ── Drop zone ───────────────────────────────────────────── */
+.drop-zone {
+  position: relative;
+  border: 2px dashed #ccc;
+  border-radius: 10px;
+  min-height: 130px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  overflow: hidden;
+  transition: border-color 0.15s, background 0.15s;
+  background: transparent;
+}
+
+.drop-zone:hover,
+.drop-zone--over {
+  border-color: #396cd8;
+  background: rgba(57, 108, 216, 0.05);
+}
+
+.drop-zone--filled {
+  border-style: solid;
+}
+
+.drop-preview {
+  display: block;
+  max-width: 100%;
+  max-height: 180px;
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+.drop-hint {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: #aaa;
+  pointer-events: none;
+}
+
+.drop-hint span {
+  font-size: 0.88em;
+}
+
+.drop-hint-sub {
+  font-size: 0.75em !important;
+  color: #bbb;
+}
+
+.drop-clear {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.5);
+  border: none;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  box-shadow: none;
+}
+
+.drop-clear:hover {
+  background: rgba(216, 70, 70, 0.85);
+}
+
+/* ── Monitor pills ───────────────────────────────────────── */
 .monitor-pills {
   display: flex;
   flex-wrap: wrap;
@@ -217,6 +535,7 @@ input:focus {
   color: #999;
 }
 
+/* ── Toggle ──────────────────────────────────────────────── */
 .toggle {
   padding: 0.3em 1em;
   font-size: 0.85em;
@@ -232,6 +551,7 @@ input:focus {
   border-color: #396cd8;
 }
 
+/* ── Actions ─────────────────────────────────────────────── */
 .modal-actions {
   display: flex;
   justify-content: flex-end;
@@ -256,6 +576,7 @@ input:focus {
   color: #333;
 }
 
+/* ── Dark mode ───────────────────────────────────────────── */
 @media (prefers-color-scheme: dark) {
   .modal {
     background: #1e1e1e;
@@ -276,6 +597,22 @@ input:focus {
     border-color: #396cd8;
   }
 
+  .mode-tab {
+    background: #2a2a2a;
+    color: #f6f6f6;
+    border-color: #555;
+  }
+
+  .drop-zone {
+    border-color: #555;
+  }
+
+  .drop-zone:hover,
+  .drop-zone--over {
+    border-color: #396cd8;
+    background: rgba(57, 108, 216, 0.08);
+  }
+
   .pill {
     border-color: #555;
     color: #f6f6f6;
@@ -284,6 +621,12 @@ input:focus {
 
   .btn-secondary {
     color: #ccc;
+    border-color: #555;
+  }
+
+  .toggle {
+    background: #2a2a2a;
+    color: #f6f6f6;
     border-color: #555;
   }
 }

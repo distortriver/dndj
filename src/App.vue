@@ -88,9 +88,18 @@ function openEdit(btn: LinkButton) {
 
 async function handleSave(data: Omit<LinkButton, 'id'>) {
   if (editingButton.value) {
-    const idx = buttons.value!.findIndex((b) => b.id === editingButton.value!.id);
+    const prev = editingButton.value;
+    // If the image changed (or mode switched away from image), delete the old image file
+    if (prev.imageMode && prev.imagePath) {
+      const imageChanged = data.imagePath !== prev.imagePath;
+      const modeOff = !data.imageMode;
+      if (imageChanged || modeOff) {
+        invoke('delete_scene_image', { path: prev.imagePath }).catch(() => {});
+      }
+    }
+    const idx = buttons.value!.findIndex((b) => b.id === prev.id);
     if (idx !== -1) {
-      buttons.value![idx] = { ...data, id: editingButton.value.id };
+      buttons.value![idx] = { ...data, id: prev.id };
     }
   } else {
     buttons.value!.push({ ...data, id: generateId() });
@@ -110,6 +119,10 @@ function requestDelete(btn: LinkButton) {
 
 async function confirmDelete() {
   if (pendingDeleteId.value) {
+    const btn = (buttons.value ?? []).find((b) => b.id === pendingDeleteId.value);
+    if (btn?.imageMode && btn.imagePath) {
+      invoke('delete_scene_image', { path: btn.imagePath }).catch(() => {});
+    }
     buttons.value = buttons.value!.filter((b) => b.id !== pendingDeleteId.value);
     await saveButtons(buttons.value);
   }
@@ -255,15 +268,29 @@ function viewerLabel(monitorIndex: number): string {
   return `viewer-${monitorIndex}`;
 }
 
+/** Build the URL that should be loaded in a viewer window for the given button. */
+function buildViewerUrl(btn: LinkButton): string {
+  if (btn.imageMode && btn.imagePath) {
+    // Encode path as base64 so it survives the query string safely
+    const encoded = btoa(unescape(encodeURIComponent(btn.imagePath)));
+    // During dev the app is served from localhost:1420
+    // In production it is served from tauri://localhost
+    const base = window.location.origin;
+    return `${base}/image-viewer.html?src=${encoded}`;
+  }
+  return btn.url;
+}
+
 async function launchButton(btn: LinkButton) {
   const monitorIndex = btn.monitorIndex;
   const monitor = monitors.value[monitorIndex];
   const label = viewerLabel(monitorIndex);
   const existing = viewerWindows.get(monitorIndex);
+  const viewerUrl = buildViewerUrl(btn);
 
   if (existing) {
     try {
-      await invoke('navigate_webview', { label, url: btn.url });
+      await invoke('navigate_webview', { label, url: viewerUrl });
       await existing.setFullscreen(btn.fullscreen);
       await existing.setFocus();
     } catch (e) {
@@ -280,7 +307,7 @@ async function launchButton(btn: LinkButton) {
   const height = monitor ? monitor.size.height / monitor.scaleFactor : 600;
 
   const win = new WebviewWindow(label, {
-    url: btn.url,
+    url: viewerUrl,
     x,
     y,
     width,

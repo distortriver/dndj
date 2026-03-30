@@ -15,6 +15,11 @@ const emit = defineEmits<{
 <template>
   <div class="btn-card">
     <button class="btn-launch" @click="emit('launch', props.button)">
+      <span v-if="props.button.imageMode" class="img-badge" title="Image scene">
+        <svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>
+        </svg>
+      </span>
       {{ props.button.label }}
     </button>
     <div class="btn-actions">
@@ -52,6 +57,17 @@ const emit = defineEmits<{
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.img-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  color: #396cd8;
+  opacity: 0.8;
 }
 
 .btn-actions {
