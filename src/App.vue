@@ -1,96 +1,98 @@
 <script setup lang="ts">
-import { onMounted , ref } from "vue";
-import { invoke } from "@tauri-apps/api/core";
-import { availableMonitors, Window} from '@tauri-apps/api/window';
-import { Webview } from "@tauri-apps/api/webview"
-import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
+import {onMounted, ref} from "vue";
+import {invoke} from "@tauri-apps/api/core";
+import {availableMonitors, Monitor} from '@tauri-apps/api/window';
+import {WebviewWindow} from '@tauri-apps/api/webviewWindow'
 
 const greetMsg = ref("");
 const name = ref("");
+const monitors = ref<Monitor[]>([]);
+
+const VIEWER_LABEL = 'link-viewer';
+let viewerWindow: WebviewWindow | null = null;
 
 async function greet() {
   // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
   greetMsg.value = await invoke("greet", { name: name.value });
 }
-async function openInNewWindow(link: string) {
-  console.log('clicked')
-  const webview = new WebviewWindow('my-label', {
-    url: link
-  });
-  await webview.once('tauri://created', function () {
-    // webview successfully created
-    console.log('created')
-  });
-  await webview.once('tauri://error', function (e) {
-    console.error(e);
-    // an error happened creating the webview
-  });
-  // const appWindow = new Window('uniqueLabel');
-  // await appWindow.once('tauri://created', async function () {
-  //   // `new Webview` Should be called after the window is successfully created,
-  //   // or webview may not be attached to the window since window is not created yet.
-  //
-  //   // loading embedded asset:
-  //   // const webview = new Webview(appWindow, 'theUniqueLabel', {
-  //   //   url: 'path/to/page.html',
-  //   //
-  //   //   // create a webview with specific logical position and size
-  //   //   x: 0,
-  //   //   y: 0,
-  //   //   width: 800,
-  //   //   height: 600,
-  //   // });
-  //   // alternatively, load a remote URL:
-  //   const webview = new Webview(appWindow, 'theUniqueLabel', {
-  //     url: 'https://github.com/tauri-apps/tauri',
-  //
-  //     // create a webview with specific logical position and size
-  //     x: 0,
-  //     y: 0,
-  //     width: 800,
-  //     height: 600,
-  //   });
-  //
-  //   await webview.once('tauri://created', function () {
-  //     console.log('created');
-  //     // webview successfully created
-  //   });
-  //   await webview.once('tauri://error', function (e) {
-  //     console.error(e);
-  //     // an error happened creating the webview
-  //   });
-  //
-  //   // emit an event to the backend
-  //   await webview.emit("some-event", "data");
-  //   // listen to an event from the backend
-  //   const unlisten = await webview.listen("event-name", e => {
-  //   });
-  //   unlisten();
-  // });
+
+async function refreshMonitors() {
+  monitors.value = await availableMonitors();
 }
+
+async function openInNewWindow(link: string, monitor_num: number = 0) {
+  console.log('clicked', link);
+
+  if (viewerWindow) {
+    // Window already exists — navigate to the new URL via Rust command
+    try {
+      await invoke('navigate_webview', { label: VIEWER_LABEL, url: link });
+      await viewerWindow.setFocus();
+    } catch (e) {
+      console.error('navigate failed, recreating window:', e);
+      viewerWindow = null;
+      return openInNewWindow(link);
+    }
+    return;
+  }
+
+  // First time: create the window
+  viewerWindow = new WebviewWindow(VIEWER_LABEL, {
+    url: link,
+    x: 0,
+    y: 0,
+    width: 800,
+    height: 600,
+    fullscreen: true,
+  });
+
+  await viewerWindow.once('tauri://created', () => {
+    console.log('viewer window created');
+  });
+
+  await viewerWindow.once('tauri://error', (e) => {
+    console.error('viewer window error:', e);
+    viewerWindow?.close()
+    viewerWindow = null;
+  });
+
+  // When the user closes the window, clear our reference
+  await viewerWindow.once('tauri://destroyed', () => {
+    console.log('viewer window closed');
+    viewerWindow = null;
+  });
+}
+
 onMounted(async () => {
   console.log(`the component is now mounted.`)
-  const monitors = await availableMonitors();
-  console.log(monitors);
+  const mon = await availableMonitors();
+  console.log(mon);
+  monitors.value = mon;
 })
 </script>
 
 <template>
   <main class="container">
-    <h1>Welcome to Tauri + Vue</h1>
-
     <div class="row">
-      <a href="https://vite.dev" target="_blank">
-        <img src="/vite.svg" class="logo vite" alt="Vite logo" />
-      </a>
-      <a href="https://tauri.app" target="_blank">
-        <img src="/tauri.svg" class="logo tauri" alt="Tauri logo" />
-      </a>
-      <a href="https://vuejs.org/" target="_blank">
-        <img src="./assets/vue.svg" class="logo vue" alt="Vue logo" />
-      </a>
+      <h4>Количество определённых мониторов: {{ monitors.length }}</h4>
+      <button @click="refreshMonitors()">Обновить</button>
     </div>
-    <p>Click on the Tauri, Vite, and Vue logos to learn more.</p>
+    <div class="row">
+      <div>
+        <h2>Параметры основного окна</h2>
+        <form>
+          <label for="name">Name</label>
+          <input id="name" v-model="name" />
+        </form>
+      </div>
+      <div>
+        <h2>Параметры второго окна</h2>
+        <form>
+          <label for="name">Name</label>
+          <input id="fullscreen" />
+        </form>
+      </div>
+    </div>
     <span @click="openInNewWindow('https://github.com/tauri-apps/tauri')">
       Open link in a new window
     </span>

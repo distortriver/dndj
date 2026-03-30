@@ -7,6 +7,8 @@
     "core:default",
     "opener:default",
     "core:window:allow-create",
+    "core:window:allow-close",
+    "core:window:allow-set-focus",
     "core:webview:allow-create-webview",
     "core:webview:allow-create-webview-window"
   ]
