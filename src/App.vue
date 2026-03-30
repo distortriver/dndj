@@ -4,119 +4,126 @@ import {invoke} from "@tauri-apps/api/core";
 import {availableMonitors, Monitor} from '@tauri-apps/api/window';
 import {WebviewWindow} from '@tauri-apps/api/webviewWindow'
 
-const greetMsg = ref("");
-const name = ref("");
 const monitors = ref<Monitor[]>([]);
+const selectedMonitorIndex = ref(0);
 
-const VIEWER_LABEL = 'link-viewer';
-let viewerWindow: WebviewWindow | null = null;
+// One viewer window per monitor index
+const viewerWindows = new Map<number, WebviewWindow>();
 
-async function greet() {
-  // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-  greetMsg.value = await invoke("greet", { name: name.value });
+function viewerLabel(monitorIndex: number): string {
+  return `viewer-${monitorIndex}`;
 }
 
 async function refreshMonitors() {
   monitors.value = await availableMonitors();
+  if (selectedMonitorIndex.value >= monitors.value.length) {
+    selectedMonitorIndex.value = 0;
+  }
 }
 
-async function openInNewWindow(link: string, monitor_num: number = 0) {
-  console.log('clicked', link);
+async function openInNewWindow(link: string) {
+  const monitorIndex = selectedMonitorIndex.value;
+  const monitor = monitors.value[monitorIndex];
+  const label = viewerLabel(monitorIndex);
+  const existing = viewerWindows.get(monitorIndex);
 
-  if (viewerWindow) {
-    // Window already exists — navigate to the new URL via Rust command
+  if (existing) {
+    // Window for this monitor already exists — just navigate it
     try {
-      await invoke('navigate_webview', { label: VIEWER_LABEL, url: link });
-      await viewerWindow.setFocus();
+      await invoke('navigate_webview', { label, url: link });
+      await existing.setFocus();
     } catch (e) {
       console.error('navigate failed, recreating window:', e);
-      viewerWindow = null;
+      viewerWindows.delete(monitorIndex);
       return openInNewWindow(link);
     }
     return;
   }
 
-  // First time: create the window
-  viewerWindow = new WebviewWindow(VIEWER_LABEL, {
+  // Create a new window on the selected monitor
+  const x = monitor ? monitor.position.x / monitor.scaleFactor : 0;
+  const y = monitor ? monitor.position.y / monitor.scaleFactor : 0;
+  const width = monitor ? monitor.size.width / monitor.scaleFactor : 800;
+  const height = monitor ? monitor.size.height / monitor.scaleFactor : 600;
+
+  const win = new WebviewWindow(label, {
     url: link,
-    x: 0,
-    y: 0,
-    width: 800,
-    height: 600,
+    x,
+    y,
+    width,
+    height,
     fullscreen: true,
   });
 
-  await viewerWindow.once('tauri://created', () => {
-    console.log('viewer window created');
+  viewerWindows.set(monitorIndex, win);
+
+  win.once('tauri://created', () => {
+    console.log(`viewer window ${label} created`);
   });
 
-  await viewerWindow.once('tauri://error', (e) => {
-    console.error('viewer window error:', e);
-    viewerWindow?.close()
-    viewerWindow = null;
+  win.once('tauri://error', (e) => {
+    console.error(`viewer window ${label} error:`, e);
+    win.close();
+    viewerWindows.delete(monitorIndex);
   });
 
-  // When the user closes the window, clear our reference
-  await viewerWindow.once('tauri://destroyed', () => {
-    console.log('viewer window closed');
-    viewerWindow = null;
+  win.once('tauri://destroyed', () => {
+    console.log(`viewer window ${label} closed`);
+    viewerWindows.delete(monitorIndex);
   });
 }
 
 onMounted(async () => {
-  console.log(`the component is now mounted.`)
-  const mon = await availableMonitors();
-  console.log(mon);
-  monitors.value = mon;
+  monitors.value = await availableMonitors();
 })
 </script>
 
 <template>
   <main class="container">
     <div class="row">
-      <h4>Количество определённых мониторов: {{ monitors.length }}</h4>
-      <button @click="refreshMonitors()">Обновить</button>
+      <p>Monitors detected: {{ monitors.length }}</p>
+      <button @click="refreshMonitors()">Refresh</button>
     </div>
-    <div class="row">
-      <div>
-        <h2>Параметры основного окна</h2>
-        <form>
-          <label for="name">Name</label>
-          <input id="name" v-model="name" />
-        </form>
-      </div>
-      <div>
-        <h2>Параметры второго окна</h2>
-        <form>
-          <label for="name">Name</label>
-          <input id="fullscreen" />
-        </form>
-      </div>
-    </div>
-    <span @click="openInNewWindow('https://github.com/tauri-apps/tauri')">
-      Open link in a new window
-    </span>
-    <span @click="openInNewWindow('https://github.com/tauri-apps/tauri/issues/9634')">
-      Open other link in a new window
-    </span>
 
-    <form class="row" @submit.prevent="greet">
-      <input id="greet-input" v-model="name" placeholder="Enter a name..." />
-      <button type="submit">Greet</button>
-    </form>
-    <p>{{ greetMsg }}</p>
+    <div class="monitor-selector">
+      <span>Open on monitor:</span>
+      <button
+        v-for="(monitor, index) in monitors"
+        :key="index"
+        :class="{ active: selectedMonitorIndex === index }"
+        @click="selectedMonitorIndex = index"
+      >
+        {{ monitor.name ?? `Monitor ${index + 1}` }}
+        ({{ monitor.size.width }}x{{ monitor.size.height }})
+      </button>
+    </div>
+
+    <div class="row">
+      <button @click="openInNewWindow('https://github.com/tauri-apps/tauri')">
+        Open link in a new window
+      </button>
+      <button @click="openInNewWindow('https://github.com/tauri-apps/tauri/issues/9634')">
+        Open other link in a new window
+      </button>
+    </div>
   </main>
 </template>
 
 <style scoped>
-.logo.vite:hover {
-  filter: drop-shadow(0 0 2em #747bff);
+.monitor-selector {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: center;
+  margin: 12px 0;
+  flex-wrap: wrap;
 }
 
-.logo.vue:hover {
-  filter: drop-shadow(0 0 2em #249b73);
+.monitor-selector button.active {
+  border-color: #396cd8;
+  background-color: #396cd8;
+  color: #fff;
 }
-
 </style>
 <style>
 :root {
