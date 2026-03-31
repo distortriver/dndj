@@ -331,6 +331,7 @@ const playingMusicId = ref<string | null>(null);
 const isPaused = ref(false);
 const volume = ref(80);   // 0–100
 const isMuted = ref(false);
+const isLooping = ref(false);
 
 /** The src currently loaded in the inline iframe (empty = no player shown) */
 const musicEmbedSrc = ref('');
@@ -362,9 +363,11 @@ function buildEmbedUrl(videoId: string): string {
   // mute=1         — start muted to avoid volume blast; we unmute after setting volume
   // autoplay=1     — start playing immediately
   // rel=0          — no related videos at end
+  // loop=1         — loop the video (requires playlist param set to same videoId)
+  const loopParams = isLooping.value ? `&loop=1&playlist=${videoId}` : '';
   return (
     `https://www.youtube-nocookie.com/embed/${videoId}` +
-    `?enablejsapi=1&autoplay=1&mute=1&controls=1&rel=0`
+    `?enablejsapi=1&autoplay=1&mute=1&controls=1&rel=0${loopParams}`
   );
 }
 
@@ -424,6 +427,22 @@ function toggleMute() {
   isMuted.value = !isMuted.value;
   ytCmd(isMuted.value ? 'mute' : 'unMute');
   if (!isMuted.value) ytCmd('setVolume', [volume.value]);
+}
+
+function toggleLoop() {
+  isLooping.value = !isLooping.value;
+  // Rebuild the embed URL so the loop parameter takes effect on the next load.
+  // If a track is currently playing, reload it with the new loop setting.
+  if (playingMusicId.value) {
+    const btn = (musicButtons.value ?? []).find((b) => b.id === playingMusicId.value);
+    if (btn) {
+      const videoId = extractVideoId(btn.youtubeUrl);
+      if (videoId) {
+        isPaused.value = false;
+        musicEmbedSrc.value = buildEmbedUrl(videoId);
+      }
+    }
+  }
 }
 
 const currentTrackLabel = computed(() => {
@@ -637,6 +656,21 @@ onUnmounted(() => {
             >
               <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
                 <rect x="4" y="4" width="16" height="16" rx="2"/>
+              </svg>
+            </button>
+
+            <!-- Loop -->
+            <button
+              class="ctrl-btn"
+              title="Loop"
+              :class="{ 'ctrl-btn--active': isLooping }"
+              @click="toggleLoop"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="17 1 21 5 17 9"/>
+                <path d="M3 11V9a4 4 0 0 1 4-4h14"/>
+                <polyline points="7 23 3 19 7 15"/>
+                <path d="M21 13v2a4 4 0 0 1-4 4H3"/>
               </svg>
             </button>
 
@@ -932,6 +966,10 @@ onUnmounted(() => {
 
 .ctrl-btn--muted {
   color: #d84646;
+}
+
+.ctrl-btn--active {
+  color: #396cd8;
 }
 
 .volume-wrap {

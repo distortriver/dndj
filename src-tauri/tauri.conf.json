@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "dndj",
+        "title": "DnDj",
         "width": 800,
         "height": 600,
         "dragDropEnabled": true
