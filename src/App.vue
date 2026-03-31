@@ -6,73 +6,184 @@ import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { load } from '@tauri-apps/plugin-store';
 import { save as dialogSave, open as dialogOpen } from '@tauri-apps/plugin-dialog';
 
-import type { LinkButton, Monitor, MusicButton } from './types';
+import type { LinkButton, Monitor, MusicButton, Profile } from './types';
 import ButtonCard from './components/ButtonCard.vue';
 import ButtonFormModal from './components/ButtonFormModal.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
 import MusicCard from './components/MusicCard.vue';
 import MusicFormModal from './components/MusicFormModal.vue';
+import ProfileFormModal from './components/ProfileFormModal.vue';
 
-// ── Monitors ──────────────────────────────────────────────
+// Monitors
 const monitors = ref<Monitor[]>([]);
 
 async function refreshMonitors() {
   monitors.value = (await availableMonitors()) as Monitor[];
 }
 
-// ── Persistent buttons (tauri-plugin-store) ───────────────
+// Persistent store
 const STORE_FILE = 'dndj.json';
-const STORE_KEY = 'buttons';
-const MUSIC_STORE_KEY = 'musicButtons';
+const PROFILES_STORE_KEY = 'profiles';
+const ACTIVE_PROFILE_STORE_KEY = 'activeProfileId';
 
-async function loadButtons(): Promise<LinkButton[]> {
+async function loadProfiles(): Promise<Profile[]> {
   try {
     const store = await load(STORE_FILE);
-    const val = await store.get<LinkButton[]>(STORE_KEY);
+    const val = await store.get<Profile[]>(PROFILES_STORE_KEY);
     return val ?? [];
   } catch {
     return [];
   }
 }
 
-async function saveButtons(btns: LinkButton[]) {
+async function saveProfiles(ps: Profile[]) {
   try {
     const store = await load(STORE_FILE);
-    await store.set(STORE_KEY, btns);
+    await store.set(PROFILES_STORE_KEY, ps);
     await store.save();
   } catch (e) {
-    console.error('Failed to save buttons:', e);
+    console.error('Failed to save profiles:', e);
   }
 }
 
-async function loadMusicButtons(): Promise<MusicButton[]> {
+async function loadActiveProfileId(): Promise<string | null> {
   try {
     const store = await load(STORE_FILE);
-    const val = await store.get<MusicButton[]>(MUSIC_STORE_KEY);
-    return val ?? [];
+    return (await store.get<string>(ACTIVE_PROFILE_STORE_KEY)) ?? null;
   } catch {
-    return [];
+    return null;
   }
 }
 
-async function saveMusicButtons(btns: MusicButton[]) {
+async function saveActiveProfileId(id: string | null) {
   try {
     const store = await load(STORE_FILE);
-    await store.set(MUSIC_STORE_KEY, btns);
+    await store.set(ACTIVE_PROFILE_STORE_KEY, id);
     await store.save();
   } catch (e) {
-    console.error('Failed to save music buttons:', e);
+    console.error('Failed to save active profile id:', e);
   }
 }
-
-const buttons = ref<LinkButton[]>();
-const musicButtons = ref<MusicButton[]>();
 
 function generateId(): string {
   return Date.now().toString(36) + Math.random().toString(36).slice(2);
 }
 
-// ── Form modal (link buttons) ─────────────────────────────
+// Profiles
+const profiles = ref<Profile[]>([]);
+const activeProfileId = ref<string | null>(null);
+const profileDropdownOpen = ref(false);
+
+const activeProfile = computed<Profile | null>(() =>
+  profiles.value.find((p) => p.id === activeProfileId.value) ?? null,
+);
+
+/** Shorthand reactive refs into the active profile's arrays */
+const buttons = computed(() => activeProfile.value?.buttons ?? []);
+const musicButtons = computed(() => activeProfile.value?.musicButtons ?? []);
+
+async function selectProfile(id: string | null) {
+  activeProfileId.value = id;
+  profileDropdownOpen.value = false;
+  await saveActiveProfileId(id);
+}
+
+function toggleDropdown() {
+  profileDropdownOpen.value = !profileDropdownOpen.value;
+}
+
+function closeDropdown() {
+  profileDropdownOpen.value = false;
+}
+
+// Profile form modal
+const profileFormVisible = ref(false);
+const editingProfile = ref<Profile | null>(null);
+
+function openCreateProfile() {
+  editingProfile.value = null;
+  profileFormVisible.value = true;
+  profileDropdownOpen.value = false;
+}
+
+function openEditProfile(p: Profile) {
+  editingProfile.value = p;
+  profileFormVisible.value = true;
+  profileDropdownOpen.value = false;
+}
+
+async function handleSaveProfile(name: string) {
+  if (editingProfile.value) {
+    const idx = profiles.value.findIndex((p) => p.id === editingProfile.value!.id);
+    if (idx !== -1) {
+      profiles.value[idx] = { ...profiles.value[idx], name };
+    }
+  } else {
+    const newProfile: Profile = {
+      id: generateId(),
+      name,
+      buttons: [],
+      musicButtons: [],
+    };
+    profiles.value.push(newProfile);
+    await saveProfiles(profiles.value);
+    await selectProfile(newProfile.id);
+    profileFormVisible.value = false;
+    return;
+  }
+  await saveProfiles(profiles.value);
+  profileFormVisible.value = false;
+}
+
+// Profile delete confirm
+const profileConfirmVisible = ref(false);
+const pendingDeleteProfileId = ref<string | null>(null);
+
+function requestDeleteProfile(p: Profile) {
+  pendingDeleteProfileId.value = p.id;
+  profileConfirmVisible.value = true;
+  profileDropdownOpen.value = false;
+}
+
+async function confirmDeleteProfile() {
+  if (pendingDeleteProfileId.value) {
+    profiles.value = profiles.value.filter((p) => p.id !== pendingDeleteProfileId.value);
+    await saveProfiles(profiles.value);
+    if (activeProfileId.value === pendingDeleteProfileId.value) {
+      await selectProfile(profiles.value[0]?.id ?? null);
+    }
+  }
+  profileConfirmVisible.value = false;
+  pendingDeleteProfileId.value = null;
+}
+
+function cancelDeleteProfile() {
+  profileConfirmVisible.value = false;
+  pendingDeleteProfileId.value = null;
+}
+
+const pendingDeleteProfileLabel = () =>
+  profiles.value.find((p) => p.id === pendingDeleteProfileId.value)?.name ?? '';
+
+/** Mutate the active profile's button array and persist */
+async function saveActiveButtons(btns: LinkButton[]) {
+  if (!activeProfile.value) return;
+  const idx = profiles.value.findIndex((p) => p.id === activeProfileId.value);
+  if (idx === -1) return;
+  profiles.value[idx] = { ...profiles.value[idx], buttons: btns };
+  await saveProfiles(profiles.value);
+}
+
+/** Mutate the active profile's musicButton array and persist */
+async function saveActiveMusicButtons(btns: MusicButton[]) {
+  if (!activeProfile.value) return;
+  const idx = profiles.value.findIndex((p) => p.id === activeProfileId.value);
+  if (idx === -1) return;
+  profiles.value[idx] = { ...profiles.value[idx], musicButtons: btns };
+  await saveProfiles(profiles.value);
+}
+
+// Form modal (link buttons)
 const formVisible = ref(false);
 const editingButton = ref<LinkButton | null>(null);
 
@@ -87,9 +198,9 @@ function openEdit(btn: LinkButton) {
 }
 
 async function handleSave(data: Omit<LinkButton, 'id'>) {
+  const current = [...buttons.value];
   if (editingButton.value) {
     const prev = editingButton.value;
-    // If the image changed (or mode switched away from image), delete the old image file
     if (prev.imageMode && prev.imagePath) {
       const imageChanged = data.imagePath !== prev.imagePath;
       const modeOff = !data.imageMode;
@@ -97,18 +208,16 @@ async function handleSave(data: Omit<LinkButton, 'id'>) {
         invoke('delete_scene_image', { path: prev.imagePath }).catch(() => {});
       }
     }
-    const idx = buttons.value!.findIndex((b) => b.id === prev.id);
-    if (idx !== -1) {
-      buttons.value![idx] = { ...data, id: prev.id };
-    }
+    const idx = current.findIndex((b) => b.id === prev.id);
+    if (idx !== -1) current[idx] = { ...data, id: prev.id };
   } else {
-    buttons.value!.push({ ...data, id: generateId() });
+    current.push({ ...data, id: generateId() });
   }
-  await saveButtons(buttons.value!);
+  await saveActiveButtons(current);
   formVisible.value = false;
 }
 
-// ── Delete confirm dialog (link buttons) ──────────────────
+// Delete confirm dialog (link buttons
 const confirmVisible = ref(false);
 const pendingDeleteId = ref<string | null>(null);
 
@@ -119,12 +228,11 @@ function requestDelete(btn: LinkButton) {
 
 async function confirmDelete() {
   if (pendingDeleteId.value) {
-    const btn = (buttons.value ?? []).find((b) => b.id === pendingDeleteId.value);
+    const btn = buttons.value.find((b) => b.id === pendingDeleteId.value);
     if (btn?.imageMode && btn.imagePath) {
       invoke('delete_scene_image', { path: btn.imagePath }).catch(() => {});
     }
-    buttons.value = buttons.value!.filter((b) => b.id !== pendingDeleteId.value);
-    await saveButtons(buttons.value);
+    await saveActiveButtons(buttons.value.filter((b) => b.id !== pendingDeleteId.value));
   }
   confirmVisible.value = false;
   pendingDeleteId.value = null;
@@ -136,9 +244,9 @@ function cancelDelete() {
 }
 
 const pendingDeleteLabel = () =>
-  (buttons.value ?? []).find((b) => b.id === pendingDeleteId.value)?.label ?? '';
+  buttons.value.find((b) => b.id === pendingDeleteId.value)?.label ?? '';
 
-// ── Music form modal ──────────────────────────────────────
+// Music form modal
 const musicFormVisible = ref(false);
 const editingMusic = ref<MusicButton | null>(null);
 
@@ -153,19 +261,18 @@ function openEditMusic(btn: MusicButton) {
 }
 
 async function handleSaveMusic(data: Omit<MusicButton, 'id'>) {
+  const current = [...musicButtons.value];
   if (editingMusic.value) {
-    const idx = musicButtons.value!.findIndex((b) => b.id === editingMusic.value!.id);
-    if (idx !== -1) {
-      musicButtons.value![idx] = { ...data, id: editingMusic.value.id };
-    }
+    const idx = current.findIndex((b) => b.id === editingMusic.value!.id);
+    if (idx !== -1) current[idx] = { ...data, id: editingMusic.value.id };
   } else {
-    musicButtons.value!.push({ ...data, id: generateId() });
+    current.push({ ...data, id: generateId() });
   }
-  await saveMusicButtons(musicButtons.value!);
+  await saveActiveMusicButtons(current);
   musicFormVisible.value = false;
 }
 
-// ── Delete confirm dialog (music) ─────────────────────────
+// Delete confirm dialog (music)
 const musicConfirmVisible = ref(false);
 const pendingDeleteMusicId = ref<string | null>(null);
 
@@ -176,12 +283,12 @@ function requestDeleteMusic(btn: MusicButton) {
 
 async function confirmDeleteMusic() {
   if (pendingDeleteMusicId.value) {
-    // Stop playback if the deleted item is currently playing
     if (playingMusicId.value === pendingDeleteMusicId.value) {
       stopMusic();
     }
-    musicButtons.value = musicButtons.value!.filter((b) => b.id !== pendingDeleteMusicId.value);
-    await saveMusicButtons(musicButtons.value);
+    await saveActiveMusicButtons(
+      musicButtons.value.filter((b) => b.id !== pendingDeleteMusicId.value),
+    );
   }
   musicConfirmVisible.value = false;
   pendingDeleteMusicId.value = null;
@@ -193,9 +300,9 @@ function cancelDeleteMusic() {
 }
 
 const pendingDeleteMusicLabel = () =>
-  (musicButtons.value ?? []).find((b) => b.id === pendingDeleteMusicId.value)?.label ?? '';
+  musicButtons.value.find((b) => b.id === pendingDeleteMusicId.value)?.label ?? '';
 
-// ── Export / Import ────────────────────────────────────────
+// Export / Import
 interface ExportData {
   buttons: LinkButton[];
   musicButtons: MusicButton[];
@@ -203,14 +310,14 @@ interface ExportData {
 
 async function exportButtons() {
   const path = await dialogSave({
-    title: 'Export buttons',
+    title: 'Export profile',
     defaultPath: 'dndj-export.dndj',
     filters: [{ name: 'DnDj archive', extensions: ['dndj'] }],
   });
   if (!path) return;
   const data: ExportData = {
-    buttons: buttons.value ?? [],
-    musicButtons: musicButtons.value ?? [],
+    buttons: buttons.value,
+    musicButtons: musicButtons.value,
   };
   try {
     await invoke('export_zip', {
@@ -225,7 +332,7 @@ async function exportButtons() {
 
 async function importButtons() {
   const path = await dialogOpen({
-    title: 'Import buttons',
+    title: 'Import into profile',
     multiple: false,
     filters: [{ name: 'DnDj archive', extensions: ['dndj'] }],
   });
@@ -236,45 +343,35 @@ async function importButtons() {
       { srcPath: path as string },
     );
 
-    // Merge scene buttons
-    const btnMap = new Map((buttons.value ?? []).map((b) => [b.id, b]));
+    const btnMap = new Map(buttons.value.map((b) => [b.id, b]));
     for (const b of result.buttons) {
-      if (b.id && typeof b.label === 'string') {
-        btnMap.set(b.id, b);
-      }
+      if (b.id && typeof b.label === 'string') btnMap.set(b.id, b);
     }
-    buttons.value = [...btnMap.values()];
-    await saveButtons(buttons.value);
+    await saveActiveButtons([...btnMap.values()]);
 
-    // Merge music buttons
-    const musicMap = new Map((musicButtons.value ?? []).map((b) => [b.id, b]));
+    const musicMap = new Map(musicButtons.value.map((b) => [b.id, b]));
     for (const b of result.musicButtons) {
       if (b.id && typeof b.label === 'string' && typeof b.youtubeUrl === 'string') {
         musicMap.set(b.id, b);
       }
     }
-    musicButtons.value = [...musicMap.values()];
-    await saveMusicButtons(musicButtons.value);
+    await saveActiveMusicButtons([...musicMap.values()]);
   } catch (e) {
     console.error('Import failed:', e);
     alert('Import failed: ' + e);
   }
 }
 
-// ── Window launcher ───────────────────────────────────────
+// Window launcher
 const viewerWindows = new Map<number, WebviewWindow>();
 
 function viewerLabel(monitorIndex: number): string {
   return `viewer-${monitorIndex}`;
 }
 
-/** Build the URL that should be loaded in a viewer window for the given button. */
 function buildViewerUrl(btn: LinkButton): string {
   if (btn.imageMode && btn.imagePath) {
-    // Encode path as base64 so it survives the query string safely
     const encoded = btoa(unescape(encodeURIComponent(btn.imagePath)));
-    // During dev the app is served from localhost:1420
-    // In production it is served from tauri://localhost
     const base = window.location.origin;
     return `${base}/image-viewer.html?src=${encoded}`;
   }
@@ -316,7 +413,6 @@ async function launchButton(btn: LinkButton) {
   });
 
   viewerWindows.set(monitorIndex, win);
-
   win.once('tauri://created', () => console.log(`viewer ${label} created`));
   win.once('tauri://error', (e) => {
     console.error(`viewer ${label} error:`, e);
@@ -326,20 +422,15 @@ async function launchButton(btn: LinkButton) {
   win.once('tauri://destroyed', () => viewerWindows.delete(monitorIndex));
 }
 
-// ── Music player ──────────────────────────────────────────
+// Music player
 const playingMusicId = ref<string | null>(null);
 const isPaused = ref(false);
-const volume = ref(80);   // 0–100
+const volume = ref(80);
 const isMuted = ref(false);
 const isLooping = ref(false);
-
-/** The src currently loaded in the inline iframe (empty = no player shown) */
 const musicEmbedSrc = ref('');
-
-/** Template ref to the iframe element */
 const musicIframeEl = ref<HTMLIFrameElement | null>(null);
 
-/** Send a command to the YouTube IFrame Player API via postMessage */
 function ytCmd(func: string, args: unknown[] = []) {
   const iframe = musicIframeEl.value;
   if (!iframe?.contentWindow) return;
@@ -349,21 +440,12 @@ function ytCmd(func: string, args: unknown[] = []) {
   );
 }
 
-/** Extract the YouTube video ID from various URL forms */
 function extractVideoId(url: string): string | null {
-  const m =
-    url.match(/[?&]v=([\w-]+)/) ||
-    url.match(/youtu\.be\/([\w-]+)/);
+  const m = url.match(/[?&]v=([\w-]+)/) || url.match(/youtu\.be\/([\w-]+)/);
   return m ? m[1] : null;
 }
 
-/** Build a youtube-nocookie embed URL with JS API enabled */
 function buildEmbedUrl(videoId: string): string {
-  // enablejsapi=1  — required for postMessage control
-  // mute=1         — start muted to avoid volume blast; we unmute after setting volume
-  // autoplay=1     — start playing immediately
-  // rel=0          — no related videos at end
-  // loop=1         — loop the video (requires playlist param set to same videoId)
   const loopParams = isLooping.value ? `&loop=1&playlist=${videoId}` : '';
   return (
     `https://www.youtube-nocookie.com/embed/${videoId}` +
@@ -371,9 +453,7 @@ function buildEmbedUrl(videoId: string): string {
   );
 }
 
-/** Called once the iframe fires onload — apply initial volume then unmute */
 function onIframeLoad() {
-  // Set the correct volume first, then unmute — this prevents the brief full-volume blast
   setTimeout(() => {
     ytCmd('setVolume', [volume.value]);
     if (isMuted.value) {
@@ -387,19 +467,14 @@ function onIframeLoad() {
 function playMusic(btn: MusicButton) {
   const videoId = extractVideoId(btn.youtubeUrl);
   if (!videoId) return;
-
-  const newSrc = buildEmbedUrl(videoId);
-
-  // If the same track is clicked while paused — just resume, no reload
   if (playingMusicId.value === btn.id && isPaused.value) {
     isPaused.value = false;
     ytCmd('playVideo');
     return;
   }
-
   playingMusicId.value = btn.id;
   isPaused.value = false;
-  musicEmbedSrc.value = newSrc;
+  musicEmbedSrc.value = buildEmbedUrl(videoId);
 }
 
 function stopMusic() {
@@ -431,10 +506,8 @@ function toggleMute() {
 
 function toggleLoop() {
   isLooping.value = !isLooping.value;
-  // Rebuild the embed URL so the loop parameter takes effect on the next load.
-  // If a track is currently playing, reload it with the new loop setting.
   if (playingMusicId.value) {
-    const btn = (musicButtons.value ?? []).find((b) => b.id === playingMusicId.value);
+    const btn = musicButtons.value.find((b) => b.id === playingMusicId.value);
     if (btn) {
       const videoId = extractVideoId(btn.youtubeUrl);
       if (videoId) {
@@ -447,10 +520,10 @@ function toggleLoop() {
 
 const currentTrackLabel = computed(() => {
   if (!playingMusicId.value) return null;
-  return (musicButtons.value ?? []).find((b) => b.id === playingMusicId.value)?.label ?? null;
+  return musicButtons.value.find((b) => b.id === playingMusicId.value)?.label ?? null;
 });
 
-// ── Monitor change detection ───────────────────────────────
+// Monitor change detection
 function monitorKey(ms: Monitor[]): string {
   return ms
     .map((m) => `${m.name}:${m.position.x},${m.position.y}:${m.size.width}x${m.size.height}`)
@@ -461,7 +534,6 @@ function monitorKey(ms: Monitor[]): string {
 async function handleMonitorChange(next: Monitor[]) {
   const prev = monitors.value;
   monitors.value = next;
-
   for (const [idx, win] of viewerWindows) {
     const prevMon = prev[idx];
     const nextMon = next[idx];
@@ -470,11 +542,8 @@ async function handleMonitorChange(next: Monitor[]) {
       (prevMon &&
         (prevMon.position.x !== nextMon.position.x ||
           prevMon.position.y !== nextMon.position.y));
-
     if (monitorGone) {
-      try {
-        await win.close();
-      } catch { /* already closed */ }
+      try { await win.close(); } catch { /* already closed */ }
       viewerWindows.delete(idx);
     }
   }
@@ -482,13 +551,51 @@ async function handleMonitorChange(next: Monitor[]) {
 
 let monitorPollId: ReturnType<typeof setInterval> | null = null;
 
-// ── Lifecycle ─────────────────────────────────────────────
+// Lifecycle
+// Debug
+async function clearAllData() {
+  if (!confirm('Clear ALL data? This will delete every profile and reset the app to a clean state.')) return;
+  try {
+    const store = await load(STORE_FILE);
+    await store.clear();
+    await store.save();
+  } catch (e) {
+    console.error('Failed to clear store:', e);
+  }
+  profiles.value = [];
+  activeProfileId.value = null;
+  const defaultProfile: Profile = { id: generateId(), name: 'Default', buttons: [], musicButtons: [] };
+  profiles.value = [defaultProfile];
+  await saveProfiles(profiles.value);
+  await selectProfile(defaultProfile.id);
+  stopMusic();
+}
+
 onMounted(async () => {
-  [buttons.value, musicButtons.value, monitors.value] = await Promise.all([
-    loadButtons(),
-    loadMusicButtons(),
+  const [profs, activeId, mons] = await Promise.all([
+    loadProfiles(),
+    loadActiveProfileId(),
     availableMonitors() as Promise<Monitor[]>,
   ]);
+
+  monitors.value = mons;
+
+  // Ensure there is always at least one profile
+  if (profs.length === 0) {
+    const defaultProfile: Profile = {
+      id: generateId(),
+      name: 'Default',
+      buttons: [],
+      musicButtons: [],
+    };
+    profs.push(defaultProfile);
+    await saveProfiles(profs);
+  }
+
+  profiles.value = profs;
+  activeProfileId.value = activeId && profs.some((p) => p.id === activeId)
+    ? activeId
+    : profs[0].id;
 
   let lastKey = monitorKey(monitors.value);
   monitorPollId = setInterval(async () => {
@@ -510,10 +617,79 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <main class="container">
+  <main class="container" @click="closeDropdown">
     <!-- Header bar -->
     <div class="topbar">
       <span class="app-title">DnDj</span>
+
+      <!-- Profile dropdown -->
+      <div class="profile-dropdown-wrap" @click.stop>
+        <button class="profile-trigger" @click="toggleDropdown">
+          <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0">
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+            <circle cx="12" cy="7" r="4"/>
+          </svg>
+          <span class="profile-trigger-name">{{ activeProfile?.name ?? 'No profile' }}</span>
+          <svg class="profile-trigger-caret" :class="{ 'profile-trigger-caret--open': profileDropdownOpen }" xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="6 9 12 15 18 9"/>
+          </svg>
+        </button>
+
+        <div v-if="profileDropdownOpen" class="profile-dropdown">
+          <div class="profile-dropdown-list">
+            <button
+              v-for="p in profiles"
+              :key="p.id"
+              class="profile-dropdown-item"
+              :class="{ 'profile-dropdown-item--active': activeProfileId === p.id }"
+              @click="selectProfile(p.id)"
+            >
+              <span class="profile-dropdown-item-name">{{ p.name }}</span>
+              <span class="profile-dropdown-item-actions">
+                <span
+                  class="profile-item-btn"
+                  title="Rename"
+                  role="button"
+                  tabindex="0"
+                  @click.stop="openEditProfile(p)"
+                  @keydown.enter.stop="openEditProfile(p)"
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
+                    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
+                  </svg>
+                </span>
+                <span
+                  v-if="profiles.length > 1"
+                  class="profile-item-btn profile-item-btn--danger"
+                  title="Delete"
+                  role="button"
+                  tabindex="0"
+                  @click.stop="requestDeleteProfile(p)"
+                  @keydown.enter.stop="requestDeleteProfile(p)"
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="3 6 5 6 21 6"/>
+                    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
+                    <path d="M10 11v6M14 11v6"/>
+                    <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>
+                  </svg>
+                </span>
+              </span>
+            </button>
+          </div>
+          <div class="profile-dropdown-footer">
+            <button class="profile-new-btn" @click.stop="openCreateProfile">
+              <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="12" y1="5" x2="12" y2="19"/>
+                <line x1="5" y1="12" x2="19" y2="12"/>
+              </svg>
+              New profile
+            </button>
+          </div>
+        </div>
+      </div>
+
       <div class="topbar-actions">
         <span class="monitor-count">{{ monitors.length }} monitor{{ monitors.length !== 1 ? 's' : '' }}</span>
         <button class="btn-refresh" title="Refresh monitors" @click="refreshMonitors">
@@ -523,18 +699,26 @@ onUnmounted(() => {
             <path d="M3.51 9a9 9 0 0 1 14.36-3.36L23 10M1 14l5.13 4.36A9 9 0 0 0 20.49 15"/>
           </svg>
         </button>
-        <button class="btn-icon-toolbar" title="Import buttons" @click="importButtons">
+        <button class="btn-icon-toolbar" title="Import into profile" @click="importButtons">
           <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
             <polyline points="7 10 12 15 17 10"/>
             <line x1="12" y1="15" x2="12" y2="3"/>
           </svg>
         </button>
-        <button class="btn-icon-toolbar" title="Export buttons" @click="exportButtons">
+        <button class="btn-icon-toolbar" title="Export profile" @click="exportButtons">
           <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
             <polyline points="17 8 12 3 7 8"/>
             <line x1="12" y1="3" x2="12" y2="15"/>
+          </svg>
+        </button>
+        <button class="btn-icon-toolbar btn-debug-clear" title="[DEBUG] Clear all data" @click="clearAllData">
+          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="3 6 5 6 21 6"/>
+            <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
+            <path d="M10 11v6M14 11v6"/>
+            <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>
           </svg>
         </button>
       </div>
@@ -547,7 +731,7 @@ onUnmounted(() => {
       <div class="column column--scenes">
         <div class="column-header">
           <span class="column-title">Scenes</span>
-          <button class="btn-add" title="New button" @click="openCreate">
+          <button class="btn-add" title="New scene" @click="openCreate">
             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
               <line x1="12" y1="5" x2="12" y2="19"/>
               <line x1="5" y1="12" x2="19" y2="12"/>
@@ -563,7 +747,7 @@ onUnmounted(() => {
             @edit="openEdit"
             @delete="requestDelete"
           />
-          <div v-if="buttons && !buttons.length" class="empty-state">
+          <div v-if="!buttons.length" class="empty-state">
             No scenes yet. Press <strong>+</strong> to create one.
           </div>
         </div>
@@ -573,7 +757,7 @@ onUnmounted(() => {
       <div class="column column--music">
         <div class="column-header">
           <span class="column-title">Music</span>
-          <button class="btn-add-small" title="New music" @click="openCreateMusic">
+          <button class="btn-add-small" title="New track" @click="openCreateMusic">
             <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
               <line x1="12" y1="5" x2="12" y2="19"/>
               <line x1="5" y1="12" x2="19" y2="12"/>
@@ -592,7 +776,7 @@ onUnmounted(() => {
             @edit="openEditMusic"
             @delete="requestDeleteMusic"
           />
-          <div v-if="musicButtons && !musicButtons.length" class="empty-state">
+          <div v-if="!musicButtons.length" class="empty-state">
             No tracks yet. Press <strong>+</strong> to add one.
           </div>
         </div>
@@ -629,43 +813,21 @@ onUnmounted(() => {
             <span class="now-playing-label">{{ currentTrackLabel ?? 'Nothing playing' }}</span>
           </div>
           <div class="controls-row">
-            <!-- Pause / Resume -->
-            <button
-              class="ctrl-btn"
-              :title="isPaused ? 'Resume' : 'Pause'"
-              :disabled="!playingMusicId"
-              @click="togglePause"
-            >
-              <!-- Pause icon -->
+            <button class="ctrl-btn" :title="isPaused ? 'Resume' : 'Pause'" :disabled="!playingMusicId" @click="togglePause">
               <svg v-if="!isPaused" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
                 <rect x="6" y="4" width="4" height="16" rx="1"/>
                 <rect x="14" y="4" width="4" height="16" rx="1"/>
               </svg>
-              <!-- Resume icon -->
               <svg v-else xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
                 <polygon points="5 3 19 12 5 21 5 3"/>
               </svg>
             </button>
-
-            <!-- Stop -->
-            <button
-              class="ctrl-btn ctrl-btn--stop"
-              title="Stop"
-              :disabled="!playingMusicId"
-              @click="stopMusic"
-            >
+            <button class="ctrl-btn ctrl-btn--stop" title="Stop" :disabled="!playingMusicId" @click="stopMusic">
               <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
                 <rect x="4" y="4" width="16" height="16" rx="2"/>
               </svg>
             </button>
-
-            <!-- Loop -->
-            <button
-              class="ctrl-btn"
-              title="Loop"
-              :class="{ 'ctrl-btn--active': isLooping }"
-              @click="toggleLoop"
-            >
+            <button class="ctrl-btn" title="Loop" :class="{ 'ctrl-btn--active': isLooping }" @click="toggleLoop">
               <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="17 1 21 5 17 9"/>
                 <path d="M3 11V9a4 4 0 0 1 4-4h14"/>
@@ -673,14 +835,7 @@ onUnmounted(() => {
                 <path d="M21 13v2a4 4 0 0 1-4 4H3"/>
               </svg>
             </button>
-
-            <!-- Mute -->
-            <button
-              class="ctrl-btn"
-              :title="isMuted ? 'Unmute' : 'Mute'"
-              :class="{ 'ctrl-btn--muted': isMuted }"
-              @click="toggleMute"
-            >
+            <button class="ctrl-btn" :title="isMuted ? 'Unmute' : 'Mute'" :class="{ 'ctrl-btn--muted': isMuted }" @click="toggleMute">
               <svg v-if="!isMuted" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
                 <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
@@ -692,19 +847,8 @@ onUnmounted(() => {
                 <line x1="17" y1="9" x2="23" y2="15"/>
               </svg>
             </button>
-
-            <!-- Volume slider -->
             <div class="volume-wrap">
-              <input
-                class="volume-slider"
-                type="range"
-                min="0"
-                max="100"
-                step="1"
-                :value="volume"
-                @input="setVolume(Number(($event.target as HTMLInputElement).value))"
-                title="Volume"
-              />
+              <input class="volume-slider" type="range" min="0" max="100" step="1" :value="volume" @input="setVolume(Number(($event.target as HTMLInputElement).value))" title="Volume" />
               <span class="volume-label">{{ isMuted ? 0 : volume }}%</span>
             </div>
           </div>
@@ -726,7 +870,7 @@ onUnmounted(() => {
   <!-- Scene delete confirm -->
   <ConfirmDialog
     :visible="confirmVisible"
-    title="Delete button?"
+    title="Delete scene?"
     :message="`'${pendingDeleteLabel()}' will be permanently removed.`"
     confirm-label="Delete"
     :danger="true"
@@ -752,31 +896,52 @@ onUnmounted(() => {
     @confirm="confirmDeleteMusic"
     @cancel="cancelDeleteMusic"
   />
+
+  <!-- Profile form modal -->
+  <ProfileFormModal
+    :visible="profileFormVisible"
+    :initial="editingProfile"
+    @save="handleSaveProfile"
+    @close="profileFormVisible = false"
+  />
+
+  <!-- Profile delete confirm -->
+  <ConfirmDialog
+    :visible="profileConfirmVisible"
+    title="Delete profile?"
+    :message="`'${pendingDeleteProfileLabel()}' and all its scenes & tracks will be permanently removed.`"
+    confirm-label="Delete"
+    :danger="true"
+    @confirm="confirmDeleteProfile"
+    @cancel="cancelDeleteProfile"
+  />
 </template>
 
 <style scoped>
-/* ── Top bar ─────────────────────────────────────────────── */
+/* в”Ђв”Ђ Top bar в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ */
 .topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 18px;
+  padding: 8px 18px;
   border-bottom: 1px solid rgba(0,0,0,0.08);
-  top: 0;
   background: inherit;
   z-index: 10;
+  gap: 10px;
 }
 
 .app-title {
   font-weight: 700;
   font-size: 1.1em;
   letter-spacing: 0.04em;
+  flex-shrink: 0;
 }
 
 .topbar-actions {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .monitor-count {
@@ -784,6 +949,175 @@ onUnmounted(() => {
   color: #888;
 }
 
+/* в”Ђв”Ђ Profile dropdown в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ */
+.profile-dropdown-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  max-width: 220px;
+}
+
+.profile-trigger {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 0.85em;
+  font-weight: 600;
+  background: rgba(0,0,0,0.05);
+  border: 1px solid rgba(0,0,0,0.08);
+  box-shadow: none;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  overflow: hidden;
+}
+
+.profile-trigger:hover {
+  border-color: #396cd8;
+  background: rgba(57,108,216,0.07);
+}
+
+.profile-trigger-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-trigger-caret {
+  flex-shrink: 0;
+  transition: transform 0.18s;
+}
+
+.profile-trigger-caret--open {
+  transform: rotate(180deg);
+}
+
+.profile-dropdown {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  min-width: 200px;
+  max-width: 280px;
+  background: #fff;
+  border: 1px solid rgba(0,0,0,0.1);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.14);
+  z-index: 200;
+  overflow: hidden;
+}
+
+.profile-dropdown-list {
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.profile-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 12px;
+  font-size: 0.88em;
+  font-weight: 500;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.profile-dropdown-item:hover {
+  background: rgba(57,108,216,0.07);
+  border-color: transparent;
+}
+
+.profile-dropdown-item--active {
+  background: rgba(57,108,216,0.10);
+  color: #396cd8;
+  font-weight: 700;
+}
+
+.profile-dropdown-item--active:hover {
+  background: rgba(57,108,216,0.15);
+  border-color: transparent;
+}
+
+.profile-dropdown-item-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-dropdown-item-actions {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.profile-dropdown-item:hover .profile-dropdown-item-actions,
+.profile-dropdown-item--active .profile-dropdown-item-actions {
+  display: inline-flex;
+}
+
+.profile-item-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  opacity: 0.6;
+  transition: opacity 0.12s, background 0.12s;
+  cursor: pointer;
+}
+
+.profile-item-btn:hover {
+  opacity: 1;
+  background: rgba(57,108,216,0.15);
+}
+
+.profile-item-btn--danger:hover {
+  background: rgba(216,70,70,0.15);
+  color: #d84646;
+  opacity: 1;
+}
+
+.profile-dropdown-footer {
+  border-top: 1px solid rgba(0,0,0,0.07);
+  padding: 4px;
+}
+
+.profile-new-btn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 7px 10px;
+  font-size: 0.84em;
+  font-weight: 600;
+  background: transparent;
+  border: none;
+  border-radius: 7px;
+  box-shadow: none;
+  color: #396cd8;
+  cursor: pointer;
+}
+
+.profile-new-btn:hover {
+  background: rgba(57,108,216,0.08);
+  border-color: transparent;
+}
+
+/* в”Ђв”Ђ Toolbar buttons в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ */
 .btn-refresh,
 .btn-add,
 .btn-icon-toolbar {
@@ -807,7 +1141,17 @@ onUnmounted(() => {
   border-color: #2a55b8;
 }
 
-/* ── Two-column layout ───────────────────────────────────── */
+.btn-debug-clear {
+  color: #d84646;
+  border-color: rgba(216,70,70,0.3);
+}
+
+.btn-debug-clear:hover {
+  background: rgba(216,70,70,0.1);
+  border-color: #d84646;
+}
+
+/* в”Ђв”Ђ Two-column layout в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ */
 .columns {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -859,7 +1203,7 @@ onUnmounted(() => {
   border-color: #2a55b8;
 }
 
-/* ── Shared list ─────────────────────────────────────────── */
+/* Shared list */
 .btn-list {
   display: flex;
   flex-direction: column;
@@ -876,7 +1220,7 @@ onUnmounted(() => {
   padding: 32px 0;
 }
 
-/* ── Inline music player ─────────────────────────────────── */
+/* Inline music player */
 .music-player-area {
   flex-shrink: 0;
   height: 160px;
@@ -885,7 +1229,6 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   border-top: 1px solid rgba(0,0,0,0.10);
-  transition: height 0.2s;
   overflow: hidden;
 }
 
@@ -905,7 +1248,7 @@ onUnmounted(() => {
   height: 100%;
 }
 
-/* ── Player controls ─────────────────────────────────────── */
+/* Player controls */
 .player-controls {
   padding: 10px 12px 12px;
   border-top: 1px solid rgba(0,0,0,0.08);
@@ -955,22 +1298,13 @@ onUnmounted(() => {
   cursor: not-allowed;
 }
 
-.ctrl-btn--stop {
-  color: #d84646;
-}
-
+.ctrl-btn--stop { color: #d84646; }
 .ctrl-btn--stop:hover:not(:disabled) {
   border-color: #d84646;
   background: rgba(216,70,70,0.1);
 }
-
-.ctrl-btn--muted {
-  color: #d84646;
-}
-
-.ctrl-btn--active {
-  color: #396cd8;
-}
+.ctrl-btn--muted { color: #d84646; }
+.ctrl-btn--active { color: #396cd8; }
 
 .volume-wrap {
   display: flex;
@@ -997,20 +1331,27 @@ onUnmounted(() => {
   text-align: right;
 }
 
-/* ── Dark mode ───────────────────────────────────────────── */
+/* Dark mode */
 @media (prefers-color-scheme: dark) {
-  .column--scenes {
-    border-right-color: rgba(255,255,255,0.08);
-  }
-
-  .topbar {
-    border-bottom-color: rgba(255,255,255,0.08);
-  }
-
+  .column--scenes { border-right-color: rgba(255,255,255,0.08); }
+  .topbar { border-bottom-color: rgba(255,255,255,0.08); }
   .player-controls {
     background: rgba(255,255,255,0.03);
     border-top-color: rgba(255,255,255,0.08);
   }
+  .profile-trigger {
+    background: rgba(255,255,255,0.06);
+    border-color: rgba(255,255,255,0.1);
+  }
+  .profile-trigger:hover { background: rgba(57,108,216,0.15); }
+  .profile-dropdown {
+    background: #242424;
+    border-color: rgba(255,255,255,0.1);
+    box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+  }
+  .profile-dropdown-footer { border-top-color: rgba(255,255,255,0.08); }
+  .profile-dropdown-item:hover { background: rgba(57,108,216,0.15); }
+  .profile-dropdown-item--active { background: rgba(57,108,216,0.18); }
 }
 </style>
 <style>
@@ -1019,10 +1360,8 @@ onUnmounted(() => {
   font-size: 16px;
   line-height: 24px;
   font-weight: 400;
-
   color: #0f0f0f;
   background-color: #f6f6f6;
-
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -1038,27 +1377,13 @@ onUnmounted(() => {
   min-height: 100%;
 }
 
-.row {
-  display: flex;
-  justify-content: center;
-}
+.row { display: flex; justify-content: center; }
 
-a {
-  font-weight: 500;
-  color: #646cff;
-  text-decoration: inherit;
-}
+a { font-weight: 500; color: #646cff; text-decoration: inherit; }
+a:hover { color: #535bf2; }
+h1 { text-align: center; }
 
-a:hover {
-  color: #535bf2;
-}
-
-h1 {
-  text-align: center;
-}
-
-input,
-button {
+input, button {
   border-radius: 8px;
   border: 1px solid transparent;
   padding: 0.6em 1.2em;
@@ -1071,40 +1396,15 @@ button {
   box-shadow: 0 2px 2px rgba(0, 0, 0, 0.2);
 }
 
-button {
-  cursor: pointer;
-}
-
-button:hover {
-  border-color: #396cd8;
-}
-button:active {
-  border-color: #396cd8;
-  background-color: #e8e8e8;
-}
-
-input,
-button {
-  outline: none;
-}
+button { cursor: pointer; }
+button:hover { border-color: #396cd8; }
+button:active { border-color: #396cd8; background-color: #e8e8e8; }
+input, button { outline: none; }
 
 @media (prefers-color-scheme: dark) {
-  :root {
-    color: #f6f6f6;
-    background-color: #2f2f2f;
-  }
-
-  a:hover {
-    color: #24c8db;
-  }
-
-  input,
-  button {
-    color: #ffffff;
-    background-color: #0f0f0f98;
-  }
-  button:active {
-    background-color: #0f0f0f69;
-  }
+  :root { color: #f6f6f6; background-color: #2f2f2f; }
+  a:hover { color: #24c8db; }
+  input, button { color: #ffffff; background-color: #0f0f0f98; }
+  button:active { background-color: #0f0f0f69; }
 }
 </style>

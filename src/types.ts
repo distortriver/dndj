@@ -23,3 +23,10 @@ export interface MusicButton {
   label: string;
   youtubeUrl: string;
 }
+
+export interface Profile {
+  id: string;
+  name: string;
+  buttons: LinkButton[];
+  musicButtons: MusicButton[];
+}
