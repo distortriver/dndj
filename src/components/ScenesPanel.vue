@@ -1,24 +1,90 @@
 <script setup lang="ts">
+import { ref } from 'vue';
+import { invoke } from '@tauri-apps/api/core';
 import type { LinkButton } from '../types';
+import { generateId } from '../composables/useStore';
 import ButtonCard from './ButtonCard.vue';
+import ButtonFormModal from './ButtonFormModal.vue';
+import ConfirmDialog from './ConfirmDialog.vue';
 
 const props = defineProps<{
   buttons: LinkButton[];
 }>();
 
 const emit = defineEmits<{
-  openCreate: [];
   launch: [button: LinkButton];
-  edit: [button: LinkButton];
-  requestDelete: [button: LinkButton];
+  save: [buttons: LinkButton[]];
 }>();
+
+// ── Form modal ────────────────────────────────────────────
+const formVisible = ref(false);
+const editingButton = ref<LinkButton | null>(null);
+
+function openCreate() {
+  editingButton.value = null;
+  formVisible.value = true;
+}
+
+function openEdit(btn: LinkButton) {
+  editingButton.value = btn;
+  formVisible.value = true;
+}
+
+async function handleSave(data: Omit<LinkButton, 'id'>) {
+  const current = [...props.buttons];
+  if (editingButton.value) {
+    const prev = editingButton.value;
+    if (prev.imageMode && prev.imagePath) {
+      const imageChanged = data.imagePath !== prev.imagePath;
+      const modeOff = !data.imageMode;
+      if (imageChanged || modeOff) {
+        invoke('delete_scene_image', { path: prev.imagePath }).catch(() => {});
+      }
+    }
+    const idx = current.findIndex((b) => b.id === prev.id);
+    if (idx !== -1) current[idx] = { ...data, id: prev.id };
+  } else {
+    current.push({ ...data, id: generateId() });
+  }
+  emit('save', current);
+  formVisible.value = false;
+}
+
+// ── Delete confirm ────────────────────────────────────────
+const confirmVisible = ref(false);
+const pendingDeleteId = ref<string | null>(null);
+
+function requestDelete(btn: LinkButton) {
+  pendingDeleteId.value = btn.id;
+  confirmVisible.value = true;
+}
+
+async function confirmDelete() {
+  if (pendingDeleteId.value) {
+    const btn = props.buttons.find((b) => b.id === pendingDeleteId.value);
+    if (btn?.imageMode && btn.imagePath) {
+      invoke('delete_scene_image', { path: btn.imagePath }).catch(() => {});
+    }
+    emit('save', props.buttons.filter((b) => b.id !== pendingDeleteId.value));
+  }
+  confirmVisible.value = false;
+  pendingDeleteId.value = null;
+}
+
+function cancelDelete() {
+  confirmVisible.value = false;
+  pendingDeleteId.value = null;
+}
+
+const pendingDeleteLabel = () =>
+  props.buttons.find((b) => b.id === pendingDeleteId.value)?.label ?? '';
 </script>
 
 <template>
   <div class="column column--scenes">
     <div class="column-header">
       <span class="column-title">Scenes</span>
-      <button class="btn-add" title="New scene" @click="emit('openCreate')">
+      <button class="btn-add" title="New scene" @click="openCreate">
         <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
           <line x1="12" y1="5" x2="12" y2="19"/>
           <line x1="5" y1="12" x2="19" y2="12"/>
@@ -31,14 +97,31 @@ const emit = defineEmits<{
         :key="btn.id"
         :button="btn"
         @launch="emit('launch', $event)"
-        @edit="emit('edit', $event)"
-        @delete="emit('requestDelete', $event)"
+        @edit="openEdit"
+        @delete="requestDelete"
       />
       <div v-if="!buttons.length" class="empty-state">
         No scenes yet. Press <strong>+</strong> to create one.
       </div>
     </div>
   </div>
+
+  <ButtonFormModal
+    :visible="formVisible"
+    :initial="editingButton"
+    @save="handleSave"
+    @close="formVisible = false"
+  />
+
+  <ConfirmDialog
+    :visible="confirmVisible"
+    title="Delete scene?"
+    :message="`'${pendingDeleteLabel()}' will be permanently removed.`"
+    confirm-label="Delete"
+    :danger="true"
+    @confirm="confirmDelete"
+    @cancel="cancelDelete"
+  />
 </template>
 
 <style scoped>

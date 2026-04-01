@@ -1,7 +1,7 @@
 [package]
 name = "dndj"
 version = "0.1.0"
-description = "A Tauri App"
+description = "DnDj"
 authors = ["you"]
 edition = "2021"
 

@@ -1,79 +1,169 @@
 <script setup lang="ts">
-import type { Monitor, Profile } from '../types';
+import { onMounted, onUnmounted, ref } from 'vue';
+import type { LinkButton, Monitor, MusicButton, Profile } from '../types';
+import { useImportExport } from '../composables/useImportExport';
+import ProfileFormModal from './ProfileFormModal.vue';
+import ConfirmDialog from './ConfirmDialog.vue';
 
 const props = defineProps<{
   monitors: Monitor[];
   profiles: Profile[];
   activeProfileId: string | null;
-  profileDropdownOpen: boolean;
+  buttons: LinkButton[];
+  musicButtons: MusicButton[];
+  saveActiveButtons: (btns: LinkButton[]) => Promise<void>;
+  saveActiveMusicButtons: (btns: MusicButton[]) => Promise<void>;
 }>();
 
 const emit = defineEmits<{
-  toggleDropdown: [];
-  closeDropdown: [];
   selectProfile: [id: string];
-  openCreateProfile: [];
-  openEditProfile: [profile: Profile];
-  requestDeleteProfile: [profile: Profile];
+  createProfile: [name: string];
+  renameProfile: [id: string, name: string];
+  deleteProfile: [id: string];
   refreshMonitors: [];
-  importButtons: [];
-  exportButtons: [];
   clearAllData: [];
 }>();
 
+// ── Import / Export ───────────────────────────────────────
+// Wrap props in getter-objects so useImportExport gets a reactive .value interface
+const buttonsRef = { get value() { return props.buttons; } };
+const musicButtonsRef = { get value() { return props.musicButtons; } };
+const activeProfileNameRef = { get value() { return props.profiles.find((p) => p.id === props.activeProfileId)?.name ?? 'profile'; } };
+const { exportProfile, importProfile } = useImportExport(
+  buttonsRef,
+  musicButtonsRef,
+  (btns) => props.saveActiveButtons(btns),
+  (btns) => props.saveActiveMusicButtons(btns),
+  activeProfileNameRef,
+);
+
+// ── Dropdown ──────────────────────────────────────────────
+const dropdownRef = ref<HTMLElement | null>(null);
+const dropdownOpen = ref(false);
+
+function toggleDropdown() { dropdownOpen.value = !dropdownOpen.value; }
+function closeDropdown() { dropdownOpen.value = false; }
+
+function onDocumentClick(e: MouseEvent) {
+  if (dropdownRef.value && !dropdownRef.value.contains(e.target as Node)) {
+    closeDropdown();
+  }
+}
+
+onMounted(() => document.addEventListener('click', onDocumentClick));
+onUnmounted(() => document.removeEventListener('click', onDocumentClick));
+
+function selectProfile(id: string) {
+  dropdownOpen.value = false;
+  emit('selectProfile', id);
+}
+
 const activeProfile = () => props.profiles.find((p) => p.id === props.activeProfileId) ?? null;
+
+// ── Profile form modal ────────────────────────────────────
+const profileFormVisible = ref(false);
+const editingProfile = ref<Profile | null>(null);
+
+function openCreate() {
+  editingProfile.value = null;
+  profileFormVisible.value = true;
+  dropdownOpen.value = false;
+}
+
+function openEdit(p: Profile) {
+  editingProfile.value = p;
+  profileFormVisible.value = true;
+  dropdownOpen.value = false;
+}
+
+function handleSaveProfile(name: string) {
+  if (editingProfile.value) {
+    emit('renameProfile', editingProfile.value.id, name);
+  } else {
+    emit('createProfile', name);
+  }
+  profileFormVisible.value = false;
+}
+
+// ── Profile delete confirm ────────────────────────────────
+const confirmVisible = ref(false);
+const pendingDeleteId = ref<string | null>(null);
+
+function requestDelete(p: Profile) {
+  pendingDeleteId.value = p.id;
+  confirmVisible.value = true;
+  dropdownOpen.value = false;
+}
+
+function confirmDelete() {
+  if (pendingDeleteId.value) {
+    emit('deleteProfile', pendingDeleteId.value);
+  }
+  confirmVisible.value = false;
+  pendingDeleteId.value = null;
+}
+
+function cancelDelete() {
+  confirmVisible.value = false;
+  pendingDeleteId.value = null;
+}
+
+const pendingDeleteLabel = () =>
+  props.profiles.find((p) => p.id === pendingDeleteId.value)?.name ?? '';
+
+// ── Clear all data confirm ────────────────────────────────
+const clearConfirmVisible = ref(false);
+
+function requestClearAll() {
+  clearConfirmVisible.value = true;
+  dropdownOpen.value = false;
+}
+
+function confirmClearAll() {
+  clearConfirmVisible.value = false;
+  emit('clearAllData');
+}
 </script>
 
 <template>
   <div class="topbar">
-    <span class="app-title">DnDj</span>
+    <div class="topbar-left">
+      <span class="app-title">DnDj</span>
 
-    <!-- Profile dropdown -->
-    <div class="profile-dropdown-wrap" @click.stop>
-      <button class="profile-trigger" @click="emit('toggleDropdown')">
-        <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0">
-          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
-          <circle cx="12" cy="7" r="4"/>
-        </svg>
-        <span class="profile-trigger-name">{{ activeProfile()?.name ?? 'No profile' }}</span>
-        <svg class="profile-trigger-caret" :class="{ 'profile-trigger-caret--open': profileDropdownOpen }" xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-          <polyline points="6 9 12 15 18 9"/>
-        </svg>
-      </button>
+      <!-- Profile dropdown -->
+      <div ref="dropdownRef" class="profile-dropdown-wrap" @click.stop>
+        <button class="profile-trigger" @click="toggleDropdown">
+          <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0">
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+            <circle cx="12" cy="7" r="4"/>
+          </svg>
+          <span class="profile-trigger-name">{{ activeProfile()?.name ?? 'No profile' }}</span>
+          <svg class="profile-trigger-caret" :class="{ 'profile-trigger-caret--open': dropdownOpen }" xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="6 9 12 15 18 9"/>
+          </svg>
+        </button>
+      </div>
 
-      <div v-if="profileDropdownOpen" class="profile-dropdown">
+      <div v-if="dropdownOpen" class="profile-dropdown">
         <div class="profile-dropdown-list">
           <button
             v-for="p in profiles"
             :key="p.id"
             class="profile-dropdown-item"
             :class="{ 'profile-dropdown-item--active': activeProfileId === p.id }"
-            @click="emit('selectProfile', p.id)"
+            @click="selectProfile(p.id)"
           >
             <span class="profile-dropdown-item-name">{{ p.name }}</span>
             <span class="profile-dropdown-item-actions">
-              <span
-                class="profile-item-btn"
-                title="Rename"
-                role="button"
-                tabindex="0"
-                @click.stop="emit('openEditProfile', p)"
-                @keydown.enter.stop="emit('openEditProfile', p)"
-              >
+              <span class="profile-item-btn" title="Rename" role="button" tabindex="0"
+                @click.stop="openEdit(p)" @keydown.enter.stop="openEdit(p)">
                 <svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
                   <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
                 </svg>
               </span>
-              <span
-                v-if="profiles.length > 1"
-                class="profile-item-btn profile-item-btn--danger"
-                title="Delete"
-                role="button"
-                tabindex="0"
-                @click.stop="emit('requestDeleteProfile', p)"
-                @keydown.enter.stop="emit('requestDeleteProfile', p)"
-              >
+              <span v-if="profiles.length > 1" class="profile-item-btn profile-item-btn--danger" title="Delete" role="button" tabindex="0"
+                @click.stop="requestDelete(p)" @keydown.enter.stop="requestDelete(p)">
                 <svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                   <polyline points="3 6 5 6 21 6"/>
                   <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
@@ -85,7 +175,7 @@ const activeProfile = () => props.profiles.find((p) => p.id === props.activeProf
           </button>
         </div>
         <div class="profile-dropdown-footer">
-          <button class="profile-new-btn" @click.stop="emit('openCreateProfile')">
+          <button class="profile-new-btn" @click.stop="openCreate">
             <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
               <line x1="12" y1="5" x2="12" y2="19"/>
               <line x1="5" y1="12" x2="19" y2="12"/>
@@ -105,21 +195,21 @@ const activeProfile = () => props.profiles.find((p) => p.id === props.activeProf
           <path d="M3.51 9a9 9 0 0 1 14.36-3.36L23 10M1 14l5.13 4.36A9 9 0 0 0 20.49 15"/>
         </svg>
       </button>
-      <button class="btn-icon-toolbar" title="Import into profile" @click="emit('importButtons')">
+      <button class="btn-icon-toolbar" title="Import into profile" @click="importProfile">
         <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
           <polyline points="7 10 12 15 17 10"/>
           <line x1="12" y1="15" x2="12" y2="3"/>
         </svg>
       </button>
-      <button class="btn-icon-toolbar" title="Export profile" @click="emit('exportButtons')">
+      <button class="btn-icon-toolbar" title="Export profile" @click="exportProfile">
         <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
           <polyline points="17 8 12 3 7 8"/>
           <line x1="12" y1="3" x2="12" y2="15"/>
         </svg>
       </button>
-      <button class="btn-icon-toolbar btn-debug-clear" title="[DEBUG] Clear all data" @click="emit('clearAllData')">
+      <button v-if="false" class="btn-icon-toolbar btn-debug-clear" title="[DEBUG] Clear all data" @click="requestClearAll">
         <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <polyline points="3 6 5 6 21 6"/>
           <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
@@ -129,6 +219,33 @@ const activeProfile = () => props.profiles.find((p) => p.id === props.activeProf
       </button>
     </div>
   </div>
+
+  <ProfileFormModal
+    :visible="profileFormVisible"
+    :initial="editingProfile"
+    @save="handleSaveProfile"
+    @close="profileFormVisible = false"
+  />
+
+  <ConfirmDialog
+    :visible="confirmVisible"
+    title="Delete profile?"
+    :message="`'${pendingDeleteLabel()}' and all its scenes & tracks will be permanently removed.`"
+    confirm-label="Delete"
+    :danger="true"
+    @confirm="confirmDelete"
+    @cancel="cancelDelete"
+  />
+
+  <ConfirmDialog
+    :visible="clearConfirmVisible"
+    title="Clear all data?"
+    message="Every profile, scene and track will be permanently deleted. This cannot be undone."
+    confirm-label="Clear everything"
+    :danger="true"
+    @confirm="confirmClearAll"
+    @cancel="clearConfirmVisible = false"
+  />
 </template>
 
 <style scoped>
@@ -141,6 +258,11 @@ const activeProfile = () => props.profiles.find((p) => p.id === props.activeProf
   background: inherit;
   z-index: 10;
   gap: 10px;
+}
+.topbar-left {
+  display: flex;
+  gap: 10px;
+  position: relative;
 }
 
 .app-title {

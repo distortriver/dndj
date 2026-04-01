@@ -1,24 +1,11 @@
 <script setup lang="ts">
 import { ref } from 'vue';
+import { injectMusicPlayer } from '../composables/useMusicPlayer';
 
-const props = defineProps<{
-  playingMusicId: string | null;
-  currentTrackLabel: string | null;
-  isPaused: boolean;
-  volume: number;
-  isMuted: boolean;
-  isLooping: boolean;
-  musicEmbedSrc: string;
-}>();
-
-const emit = defineEmits<{
-  togglePause: [];
-  stopMusic: [];
-  toggleLoop: [];
-  toggleMute: [];
-  setVolume: [value: number];
-  iframeLoad: [];
-}>();
+const {
+  playingMusicId, currentTrackLabel, isPaused, volume, isMuted, isLooping, musicEmbedSrc,
+  togglePause, stop, toggleLoop, toggleMute, setVolume, setYtCmd,
+} = injectMusicPlayer();
 
 const musicIframeEl = ref<HTMLIFrameElement | null>(null);
 
@@ -31,19 +18,19 @@ function ytCmd(func: string, args: unknown[] = []) {
   );
 }
 
+// Wire ytCmd bridge into the composable
+setYtCmd(ytCmd);
+
 function onIframeLoad() {
   setTimeout(() => {
-    ytCmd('setVolume', [props.volume]);
-    if (props.isMuted) {
+    ytCmd('setVolume', [volume.value]);
+    if (isMuted.value) {
       ytCmd('mute');
     } else {
       ytCmd('unMute');
     }
   }, 300);
-  emit('iframeLoad');
 }
-
-defineExpose({ ytCmd, musicIframeEl });
 </script>
 
 <template>
@@ -77,7 +64,7 @@ defineExpose({ ytCmd, musicIframeEl });
         <span class="now-playing-label">{{ currentTrackLabel ?? 'Nothing playing' }}</span>
       </div>
       <div class="controls-row">
-        <button class="ctrl-btn" :title="isPaused ? 'Resume' : 'Pause'" :disabled="!playingMusicId" @click="emit('togglePause')">
+        <button class="ctrl-btn" :title="isPaused ? 'Resume' : 'Pause'" :disabled="!playingMusicId" @click="togglePause">
           <svg v-if="!isPaused" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
             <rect x="6" y="4" width="4" height="16" rx="1"/>
             <rect x="14" y="4" width="4" height="16" rx="1"/>
@@ -86,12 +73,12 @@ defineExpose({ ytCmd, musicIframeEl });
             <polygon points="5 3 19 12 5 21 5 3"/>
           </svg>
         </button>
-        <button class="ctrl-btn ctrl-btn--stop" title="Stop" :disabled="!playingMusicId" @click="emit('stopMusic')">
+        <button class="ctrl-btn ctrl-btn--stop" title="Stop" :disabled="!playingMusicId" @click="stop">
           <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
             <rect x="4" y="4" width="16" height="16" rx="2"/>
           </svg>
         </button>
-        <button class="ctrl-btn" title="Loop" :class="{ 'ctrl-btn--active': isLooping }" @click="emit('toggleLoop')">
+        <button class="ctrl-btn" title="Loop" :class="{ 'ctrl-btn--active': isLooping }" @click="toggleLoop">
           <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="17 1 21 5 17 9"/>
             <path d="M3 11V9a4 4 0 0 1 4-4h14"/>
@@ -99,7 +86,7 @@ defineExpose({ ytCmd, musicIframeEl });
             <path d="M21 13v2a4 4 0 0 1-4 4H3"/>
           </svg>
         </button>
-        <button class="ctrl-btn" :title="isMuted ? 'Unmute' : 'Mute'" :class="{ 'ctrl-btn--muted': isMuted }" @click="emit('toggleMute')">
+        <button class="ctrl-btn" :title="isMuted ? 'Unmute' : 'Mute'" :class="{ 'ctrl-btn--muted': isMuted }" @click="toggleMute">
           <svg v-if="!isMuted" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
             <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
@@ -120,7 +107,7 @@ defineExpose({ ytCmd, musicIframeEl });
             step="1"
             :value="volume"
             title="Volume"
-            @input="emit('setVolume', Number(($event.target as HTMLInputElement).value))"
+            @input="setVolume(Number(($event.target as HTMLInputElement).value))"
           />
           <span class="volume-label">{{ isMuted ? 0 : volume }}%</span>
         </div>

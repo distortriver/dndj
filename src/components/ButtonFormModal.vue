@@ -6,11 +6,12 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import type { DragDropEvent } from '@tauri-apps/api/webview';
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import { open as dialogOpen } from '@tauri-apps/plugin-dialog';
-import type { LinkButton, Monitor } from '../types';
+import type { LinkButton } from '../types';
+
+const DISPLAY_COUNT = 3;
 
 const props = defineProps<{
   visible: boolean;
-  monitors: Monitor[];
   initial?: LinkButton | null;
 }>();
 
@@ -304,19 +305,18 @@ function onOverlayClick(e: MouseEvent) {
 
         <!-- Monitor -->
         <div class="form-group">
-          <label>Monitor</label>
+          <label>Display</label>
           <div class="monitor-pills">
             <button
-              v-for="(monitor, idx) in props.monitors"
+              v-for="idx in DISPLAY_COUNT"
               :key="idx"
               type="button"
               class="pill"
-              :class="{ active: monitorIndex === idx }"
-              @click="monitorIndex = idx"
+              :class="{ active: monitorIndex === idx - 1 }"
+              @click="monitorIndex = idx - 1"
             >
-              {{ monitor.name ?? `Monitor ${idx + 1}` }}
+              Display {{ idx }}
             </button>
-            <span v-if="!props.monitors.length" class="no-monitors">No monitors detected</span>
           </div>
         </div>
 
@@ -528,11 +528,6 @@ input:focus {
   background: #396cd8;
   color: #fff;
   border-color: #396cd8;
-}
-
-.no-monitors {
-  font-size: 0.82em;
-  color: #999;
 }
 
 /* ── Toggle ──────────────────────────────────────────────── */
