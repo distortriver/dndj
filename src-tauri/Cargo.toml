@@ -1,6 +1,6 @@
 [package]
 name = "dndj"
-version = "0.1.0"
+version = "0.1.1"
 description = "DnDj"
 authors = ["you"]
 edition = "2021"
