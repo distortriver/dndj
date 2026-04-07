@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch, onMounted, onUnmounted } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
@@ -35,6 +35,37 @@ const previewSrc = ref<string | null>(null);
 const existingImagePath = ref<string | null>(null);
 /** Image rotation in degrees (0, 90, 180, 270). */
 const imageRotation = ref(0);
+
+/** Ref to the drop-zone element for measuring its size. */
+const dropZoneEl = ref<HTMLElement | null>(null);
+/** Natural dimensions of the loaded preview image. */
+const previewNaturalW = ref(0);
+const previewNaturalH = ref(0);
+
+/** Computed transform for the preview image that keeps it inside the drop zone on rotation. */
+const previewTransform = computed(() => {
+  const deg = imageRotation.value;
+  const sideways = deg === 90 || deg === 270;
+  if (!sideways || !dropZoneEl.value || !previewNaturalW.value || !previewNaturalH.value) {
+    return deg === 0 ? '' : `rotate(${deg}deg)`;
+  }
+  // Drop zone container dimensions
+  const zw = dropZoneEl.value.clientWidth;
+  const zh = dropZoneEl.value.clientHeight;
+  // The image is naturally constrained to max (zw × 180px) by CSS before transform.
+  // After 90/270° rotation, its rendered bounding box swaps w↔h.
+  // Compute rendered size respecting max-width/max-height constraints:
+  const iw = previewNaturalW.value;
+  const ih = previewNaturalH.value;
+  const scaleToFit = Math.min(zw / iw, 180 / ih, 1);
+  const renderedW = iw * scaleToFit;
+  const renderedH = ih * scaleToFit;
+  // After rotation the bounding box is renderedH wide × renderedW tall.
+  const scaleX = zw / renderedH;
+  const scaleY = zh / renderedW;
+  const scale = Math.min(scaleX, scaleY, 1);
+  return `rotate(${deg}deg) scale(${scale})`;
+});
 
 const isDragOver = ref(false);
 
@@ -145,6 +176,8 @@ function clearImage() {
   pendingImagePath.value = null;
   previewSrc.value = null;
   existingImagePath.value = null;
+  previewNaturalW.value = 0;
+  previewNaturalH.value = 0;
 }
 
 function rotateImageCW() {
@@ -278,6 +311,7 @@ function onOverlayClick(e: MouseEvent) {
             @dragleave="onDragLeave"
             @drop="onDrop"
             @click="pickImage"
+            ref="dropZoneEl"
           >
             <!-- Preview -->
             <img
@@ -285,7 +319,8 @@ function onOverlayClick(e: MouseEvent) {
               :src="previewSrc"
               class="drop-preview"
               alt="Preview"
-              :style="{ transform: `rotate(${imageRotation}deg)` }"
+              :style="{ transform: previewTransform }"
+              @load="(e) => { previewNaturalW = (e.target as HTMLImageElement).naturalWidth; previewNaturalH = (e.target as HTMLImageElement).naturalHeight; }"
             />
             <div v-else-if="existingImagePath" class="drop-hint">
               <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
@@ -499,6 +534,7 @@ input:focus {
   max-height: 180px;
   object-fit: contain;
   border-radius: 6px;
+  transform-origin: center center;
 }
 
 .drop-hint {
