@@ -13,7 +13,8 @@ export function useWindowLauncher(
   function buildViewerUrl(btn: LinkButton): string {
     if (btn.imageMode && btn.imagePath) {
       const encoded = btoa(unescape(encodeURIComponent(btn.imagePath)));
-      return `${window.location.origin}/image-viewer.html?src=${encoded}`;
+      const rotation = btn.imageRotation ?? 0;
+      return `${window.location.origin}/image-viewer.html?src=${encoded}&rot=${rotation}`;
     }
     return btn.url;
   }
@@ -55,5 +56,16 @@ export function useWindowLauncher(
     win.once('tauri://destroyed', () => viewerWindows.delete(effectiveIndex));
   }
 
-  return { launchButton };
+  /** Emit a rotate event to all currently open viewer windows. */
+  async function rotateViewers(): Promise<void> {
+    for (const win of viewerWindows.values()) {
+      try {
+        await win.emit('viewer-rotate', {});
+      } catch (e) {
+        console.error('Failed to emit rotate to viewer:', e);
+      }
+    }
+  }
+
+  return { launchButton, rotateViewers };
 }

@@ -14,6 +14,8 @@ export interface LinkButton {
   imagePath?: string;
   /** Whether this button opens a local image instead of a URL */
   imageMode?: boolean;
+  /** Rotation in degrees (0, 90, 180, 270). Only used when imageMode is true. */
+  imageRotation?: number;
   monitorIndex: number;
   fullscreen: boolean;
 }

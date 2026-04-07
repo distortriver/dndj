@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted } from 'vue';
+import { onMounted, onUnmounted } from 'vue';
 import { clearStore } from './composables/useStore';
 import { useProfiles } from './composables/useProfiles';
 import { useMonitors } from './composables/useMonitors';
@@ -19,13 +19,27 @@ const {
 } = useProfiles();
 
 const { monitors, viewerWindows, refresh: refreshMonitors } = useMonitors();
-const { launchButton } = useWindowLauncher(monitors, viewerWindows);
+const { launchButton, rotateViewers } = useWindowLauncher(monitors, viewerWindows);
 
 const music = useMusicPlayer(musicButtons);
 provideMusicPlayer(music);
 
 // ── Lifecycle ─────────────────────────────────────────────
-onMounted(initProfiles);
+function onKeyDown(e: KeyboardEvent) {
+  // Use e.code for layout-independent detection (works with any keyboard language)
+  if (e.code === 'KeyL') {
+    //rotateViewers();
+  }
+}
+
+onMounted(() => {
+  initProfiles();
+  window.addEventListener('keydown', onKeyDown);
+});
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', onKeyDown);
+});
 
 // ── Clear all data ─────────────────────────────────────────
 async function clearAllData() {

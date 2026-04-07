@@ -33,6 +33,8 @@ const pendingImagePath = ref<string | null>(null);
 const previewSrc = ref<string | null>(null);
 /** Stored path from a previous save (editing mode). */
 const existingImagePath = ref<string | null>(null);
+/** Image rotation in degrees (0, 90, 180, 270). */
+const imageRotation = ref(0);
 
 const isDragOver = ref(false);
 
@@ -44,6 +46,7 @@ function reset() {
     fullscreen.value = props.initial.fullscreen;
     imageMode.value = props.initial.imageMode ?? false;
     existingImagePath.value = props.initial.imagePath ?? null;
+    imageRotation.value = props.initial.imageRotation ?? 0;
     pendingImagePath.value = null;
     // Show preview for existing stored image using convertFileSrc
     previewSrc.value = props.initial.imagePath
@@ -55,6 +58,7 @@ function reset() {
     monitorIndex.value = 0;
     fullscreen.value = true;
     imageMode.value = false;
+    imageRotation.value = 0;
     pendingImagePath.value = null;
     previewSrc.value = null;
     existingImagePath.value = null;
@@ -143,6 +147,14 @@ function clearImage() {
   existingImagePath.value = null;
 }
 
+function rotateImageCW() {
+  imageRotation.value = (imageRotation.value + 90) % 360;
+}
+
+function rotateImageCCW() {
+  imageRotation.value = (imageRotation.value + 270) % 360;
+}
+
 // ── Submission ────────────────────────────────────────────
 
 async function submit() {
@@ -174,6 +186,7 @@ async function submit() {
       url: '',
       imagePath: finalImagePath,
       imageMode: true,
+      imageRotation: imageRotation.value,
       monitorIndex: monitorIndex.value,
       fullscreen: fullscreen.value,
     });
@@ -272,6 +285,7 @@ function onOverlayClick(e: MouseEvent) {
               :src="previewSrc"
               class="drop-preview"
               alt="Preview"
+              :style="{ transform: `rotate(${imageRotation}deg)` }"
             />
             <div v-else-if="existingImagePath" class="drop-hint">
               <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
@@ -299,6 +313,24 @@ function onOverlayClick(e: MouseEvent) {
                 <line x1="18" y1="6" x2="6" y2="18"/>
                 <line x1="6" y1="6" x2="18" y2="18"/>
               </svg>
+            </button>
+          </div>
+          <!-- Rotation controls -->
+          <div class="rotation-controls">
+            <button type="button" class="rotation-btn" title="Rotate counter-clockwise" @click="rotateImageCCW">
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+                <path d="M3 3v5h5"/>
+              </svg>
+              CCW
+            </button>
+            <span class="rotation-value">{{ imageRotation }}°</span>
+            <button type="button" class="rotation-btn" title="Rotate clockwise" @click="rotateImageCW">
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12a9 9 0 1 1-9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/>
+                <path d="M21 3v5h-5"/>
+              </svg>
+              CW
             </button>
           </div>
         </div>
@@ -509,6 +541,41 @@ input:focus {
   background: rgba(216, 70, 70, 0.85);
 }
 
+/* ── Rotation controls ───────────────────────────────────── */
+.rotation-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.rotation-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0.25em 0.75em;
+  font-size: 0.8em;
+  border-radius: 999px;
+  border: 1px solid #ccc;
+  background: transparent;
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.rotation-btn:hover {
+  border-color: #396cd8;
+  color: #396cd8;
+}
+
+.rotation-value {
+  font-size: 0.85em;
+  font-weight: 600;
+  color: #555;
+  min-width: 36px;
+  text-align: center;
+}
+
 /* ── Monitor pills ───────────────────────────────────────── */
 .monitor-pills {
   display: flex;
@@ -623,6 +690,16 @@ input:focus {
     background: #2a2a2a;
     color: #f6f6f6;
     border-color: #555;
+  }
+
+  .rotation-btn {
+    background: #2a2a2a;
+    color: #f6f6f6;
+    border-color: #555;
+  }
+
+  .rotation-value {
+    color: #aaa;
   }
 }
 </style>
