@@ -1,10 +1,11 @@
 import { invoke } from '@tauri-apps/api/core';
 import { save as dialogSave, open as dialogOpen } from '@tauri-apps/plugin-dialog';
-import type { LinkButton, MusicButton } from '../types';
+import type { LinkButton, MusicButton, SceneGroup } from '../types';
 
 interface ExportData {
   buttons: LinkButton[];
   musicButtons: MusicButton[];
+  sceneGroups?: SceneGroup[];
 }
 
 function buildExportFilename(profileName: string): string {
@@ -20,8 +21,10 @@ function buildExportFilename(profileName: string): string {
 export function useImportExport(
   buttons: { value: LinkButton[] },
   musicButtons: { value: MusicButton[] },
+  sceneGroups: { value: SceneGroup[] },
   saveActiveButtons: (btns: LinkButton[]) => Promise<void>,
   saveActiveMusicButtons: (btns: MusicButton[]) => Promise<void>,
+  saveActiveSceneGroups: (groups: SceneGroup[]) => Promise<void>,
   activeProfileName: { value: string },
 ) {
   async function exportProfile() {
@@ -31,7 +34,11 @@ export function useImportExport(
       filters: [{ name: 'DnDj archive', extensions: ['dndj'] }],
     });
     if (!path) return;
-    const data: ExportData = { buttons: buttons.value, musicButtons: musicButtons.value };
+    const data: ExportData = {
+      buttons: buttons.value,
+      musicButtons: musicButtons.value,
+      sceneGroups: sceneGroups.value,
+    };
     try {
       await invoke('export_zip', { destPath: path, buttonsJson: JSON.stringify(data) });
     } catch (e) {
@@ -48,7 +55,7 @@ export function useImportExport(
     });
     if (!path) return;
     try {
-      const result = await invoke<{ buttons: LinkButton[]; musicButtons: MusicButton[] }>(
+      const result = await invoke<{ buttons: LinkButton[]; musicButtons: MusicButton[]; sceneGroups?: SceneGroup[] }>(
         'import_zip',
         { srcPath: path as string },
       );
@@ -66,6 +73,27 @@ export function useImportExport(
         }
       }
       await saveActiveMusicButtons([...musicMap.values()]);
+
+      // Merge scene groups
+      if (result.sceneGroups && result.sceneGroups.length > 0) {
+        const groupMap = new Map(sceneGroups.value.map((g) => [g.id, g]));
+        for (const g of result.sceneGroups) {
+          if (g.id && typeof g.name === 'string') groupMap.set(g.id, g);
+        }
+        await saveActiveSceneGroups([...groupMap.values()]);
+      } else {
+        // Imported archive has no groups → create a new "Imported" group with all imported buttons
+        const importedIds = result.buttons.map((b) => b.id);
+        if (importedIds.length > 0) {
+          const newGroup: SceneGroup = {
+            id: Date.now().toString(36) + Math.random().toString(36).slice(2),
+            name: 'Imported',
+            collapsed: false,
+            buttonIds: importedIds,
+          };
+          await saveActiveSceneGroups([...sceneGroups.value, newGroup]);
+        }
+      }
     } catch (e) {
       console.error('Import failed:', e);
       alert('Import failed: ' + e);

@@ -12,14 +12,14 @@ import MusicPanel from './components/MusicPanel.vue';
 
 // ── Composables ───────────────────────────────────────────
 const {
-  profiles, activeProfileId, buttons, musicButtons,
-  selectProfile, saveActiveButtons, saveActiveMusicButtons,
+  profiles, activeProfileId, buttons, musicButtons, sceneGroups,
+  selectProfile, saveActiveButtons, saveActiveMusicButtons, saveActiveSceneGroups,
   createProfile, renameProfile, deleteProfile,
   init: initProfiles, reset: resetProfiles,
 } = useProfiles();
 
 const { monitors, viewerWindows, refresh: refreshMonitors } = useMonitors();
-const { launchButton, rotateViewers } = useWindowLauncher(monitors, viewerWindows);
+const { launchButton } = useWindowLauncher(monitors, viewerWindows);
 
 const music = useMusicPlayer(musicButtons);
 provideMusicPlayer(music);
@@ -59,8 +59,10 @@ async function clearAllData() {
       :active-profile-id="activeProfileId"
       :buttons="buttons"
       :music-buttons="musicButtons"
+      :scene-groups="sceneGroups"
       :save-active-buttons="saveActiveButtons"
       :save-active-music-buttons="saveActiveMusicButtons"
+      :save-active-scene-groups="saveActiveSceneGroups"
       @select-profile="selectProfile"
       @create-profile="createProfile"
       @rename-profile="renameProfile"
@@ -72,8 +74,10 @@ async function clearAllData() {
     <div class="columns">
       <ScenesPanel
         :buttons="buttons"
+        :scene-groups="sceneGroups"
         @launch="launchButton"
-        @save="saveActiveButtons"
+        @save-buttons="saveActiveButtons"
+        @save-groups="saveActiveSceneGroups"
       />
       <MusicPanel
         :music-buttons="musicButtons"

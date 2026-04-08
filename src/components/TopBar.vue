@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue';
-import type { LinkButton, Monitor, MusicButton, Profile } from '../types';
+import type { LinkButton, Monitor, MusicButton, Profile, SceneGroup } from '../types';
 import { useImportExport } from '../composables/useImportExport';
 import ProfileFormModal from './ProfileFormModal.vue';
 import ConfirmDialog from './ConfirmDialog.vue';
@@ -11,8 +11,10 @@ const props = defineProps<{
   activeProfileId: string | null;
   buttons: LinkButton[];
   musicButtons: MusicButton[];
+  sceneGroups: SceneGroup[];
   saveActiveButtons: (btns: LinkButton[]) => Promise<void>;
   saveActiveMusicButtons: (btns: MusicButton[]) => Promise<void>;
+  saveActiveSceneGroups: (groups: SceneGroup[]) => Promise<void>;
 }>();
 
 const emit = defineEmits<{
@@ -28,12 +30,15 @@ const emit = defineEmits<{
 // Wrap props in getter-objects so useImportExport gets a reactive .value interface
 const buttonsRef = { get value() { return props.buttons; } };
 const musicButtonsRef = { get value() { return props.musicButtons; } };
+const sceneGroupsRef = { get value() { return props.sceneGroups; } };
 const activeProfileNameRef = { get value() { return props.profiles.find((p) => p.id === props.activeProfileId)?.name ?? 'profile'; } };
 const { exportProfile, importProfile } = useImportExport(
   buttonsRef,
   musicButtonsRef,
-  (btns) => props.saveActiveButtons(btns),
-  (btns) => props.saveActiveMusicButtons(btns),
+  sceneGroupsRef,
+  (btns: LinkButton[]) => props.saveActiveButtons(btns),
+  (btns: MusicButton[]) => props.saveActiveMusicButtons(btns),
+  (groups: SceneGroup[]) => props.saveActiveSceneGroups(groups),
   activeProfileNameRef,
 );
 

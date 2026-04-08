@@ -26,9 +26,19 @@ export interface MusicButton {
   youtubeUrl: string;
 }
 
+export interface SceneGroup {
+  id: string;
+  name: string;
+  collapsed: boolean;
+  /** Ordered list of LinkButton ids belonging to this group */
+  buttonIds: string[];
+}
+
 export interface Profile {
   id: string;
   name: string;
   buttons: LinkButton[];
   musicButtons: MusicButton[];
+  /** Ordered list of scene groups. Every button must belong to a group. */
+  sceneGroups: SceneGroup[];
 }

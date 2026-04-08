@@ -47,6 +47,7 @@ const emit = defineEmits<{
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-grow: 1;
 }
 
 .btn-launch {
