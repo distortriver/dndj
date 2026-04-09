@@ -16,6 +16,8 @@ struct LinkButton {
     image_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     image_mode: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image_rotation: Option<i32>,
     monitor_index: u32,
     fullscreen: bool,
 }
@@ -28,11 +30,24 @@ struct MusicButton {
     youtube_url: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SceneGroup {
+    id: String,
+    name: String,
+    collapsed: bool,
+    button_ids: Vec<String>,
+    #[serde(default)]
+    children: Vec<SceneGroup>,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ExportData {
     buttons: Vec<LinkButton>,
     music_buttons: Vec<MusicButton>,
+    #[serde(default)]
+    scene_groups: Vec<SceneGroup>,
 }
 
 /// Result returned to the frontend after a successful import.
@@ -41,6 +56,7 @@ struct ExportData {
 struct ImportResult {
     buttons: Vec<LinkButton>,
     music_buttons: Vec<MusicButton>,
+    scene_groups: Vec<SceneGroup>,
 }
 
 // ── Basic commands ────────────────────────────────────────────────────────────
@@ -263,6 +279,7 @@ fn import_zip(
     Ok(ImportResult {
         buttons: data.buttons,
         music_buttons: data.music_buttons,
+        scene_groups: data.scene_groups,
     })
 }
 

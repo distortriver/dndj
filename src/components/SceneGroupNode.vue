@@ -195,7 +195,7 @@ function onButtonDragEnd(e: DragEvent) {
 }
 
 function onRowDragOver(e: DragEvent, idx: number) {
-  if (!drag.value) return;
+  if (!drag.value || drag.value.kind !== 'button') return;
   e.preventDefault();
   e.stopPropagation();
   e.dataTransfer!.dropEffect = 'move';
@@ -206,7 +206,7 @@ function onRowDragOver(e: DragEvent, idx: number) {
 }
 
 function onZoneDragOver(e: DragEvent, atIndex: number) {
-  if (!drag.value) return;
+  if (!drag.value || drag.value.kind !== 'button') return;
   e.preventDefault();
   e.stopPropagation();
   e.dataTransfer!.dropEffect = 'move';
@@ -273,15 +273,44 @@ function showDropAfter(total: number) {
   return dropTarget.value?.parentId === props.group.id && dropTarget.value.index === total;
 }
 
-// ── Group drag-over for inter-sibling reordering ──────────────
-// This is surfaced to ScenesPanel via the inject'd dropTarget
+// ── Container dragover: only handle button drags; let group drags bubble ─────
+function onContainerDragOver(e: DragEvent) {
+  if (!drag.value || drag.value.kind !== 'button') return;
+  e.preventDefault();
+  e.dataTransfer!.dropEffect = 'move';
+}
+// ── Group header dragover: signals a drop-inside-this-group target ────────
 function onGroupHeaderDragOver(e: DragEvent) {
   if (!drag.value) return;
+  // Don't allow a group to be dropped onto itself or its own descendants
+  if (drag.value.kind === 'group' && isAncestorOrSelf(drag.value.id, props.group.id, props.roots)) return;
   e.preventDefault();
   e.stopPropagation();
   e.dataTransfer!.dropEffect = 'move';
   // Signal "drop onto this group header" — ScenesPanel drop handler resolves position
   dropTarget.value = { parentId: props.group.id, index: props.group.buttonIds.length + props.group.children.length, onGroupId: props.group.id };
+}
+
+/** Returns true if candidateAncestorId is the same as targetId, or is an ancestor of it */
+function isAncestorOrSelf(candidateId: string, targetId: string, nodes: SceneGroup[]): boolean {
+  if (candidateId === targetId) return true;
+  for (const n of nodes) {
+    if (n.id === targetId) return false; // found target without going through candidate
+    if (n.id === candidateId) {
+      // candidate found — check if target lives inside it
+      return containsGroup(targetId, n.children);
+    }
+    if (isAncestorOrSelf(candidateId, targetId, n.children)) return true;
+  }
+  return false;
+}
+
+function containsGroup(id: string, nodes: SceneGroup[]): boolean {
+  for (const n of nodes) {
+    if (n.id === id) return true;
+    if (containsGroup(id, n.children)) return true;
+  }
+  return false;
 }
 </script>
 
@@ -289,7 +318,7 @@ function onGroupHeaderDragOver(e: DragEvent) {
   <div
     class="scene-group"
     :class="{ 'scene-group--nested': depth > 0 }"
-    @dragover.prevent
+    @dragover="onContainerDragOver($event)"
     @drop="onDrop($event)"
   >
     <!-- Group header -->
@@ -334,12 +363,18 @@ function onGroupHeaderDragOver(e: DragEvent) {
         v-else
         class="group-name"
         @dblclick="startRename"
-        title="Double-click to rename"
       >{{ group.name }}</span>
 
       <span class="group-count">({{ group.buttonIds.length }})</span>
 
       <div class="group-actions">
+        <!-- Rename group -->
+        <button class="btn-icon-sm" title="Rename group" @click="startRename">
+          <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
+            <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
+          </svg>
+        </button>
         <!-- Add scene to this group -->
         <button class="btn-icon-sm" title="Add scene to group" @click="emit('open-create', group.id)">
           <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">

@@ -18,6 +18,18 @@ function buildExportFilename(profileName: string): string {
   return `${slug}-${date}.dndj`;
 }
 
+function mergeGroupTree(existing: SceneGroup[], incoming: SceneGroup[]): SceneGroup[] {
+  const map = new Map(existing.map((g) => [g.id, g]));
+  for (const g of incoming) {
+    if (g.id && typeof g.name === 'string') {
+      const ex = map.get(g.id);
+      const children = mergeGroupTree(ex?.children ?? [], g.children ?? []);
+      map.set(g.id, { ...g, children });
+    }
+  }
+  return [...map.values()];
+}
+
 export function useImportExport(
   buttons: { value: LinkButton[] },
   musicButtons: { value: MusicButton[] },
@@ -76,17 +88,6 @@ export function useImportExport(
 
       // Merge scene groups (recursively by id)
       if (result.sceneGroups && result.sceneGroups.length > 0) {
-        function mergeGroupTree(existing: SceneGroup[], incoming: SceneGroup[]): SceneGroup[] {
-          const map = new Map(existing.map((g) => [g.id, g]));
-          for (const g of incoming) {
-            if (g.id && typeof g.name === 'string') {
-              const ex = map.get(g.id);
-              const children = mergeGroupTree(ex?.children ?? [], g.children ?? []);
-              map.set(g.id, { ...g, children });
-            }
-          }
-          return [...map.values()];
-        }
         await saveActiveSceneGroups(mergeGroupTree(sceneGroups.value, result.sceneGroups));
       } else {
         // Imported archive has no groups → create a new "Imported" group with all imported buttons
