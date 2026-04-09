@@ -74,13 +74,20 @@ export function useImportExport(
       }
       await saveActiveMusicButtons([...musicMap.values()]);
 
-      // Merge scene groups
+      // Merge scene groups (recursively by id)
       if (result.sceneGroups && result.sceneGroups.length > 0) {
-        const groupMap = new Map(sceneGroups.value.map((g) => [g.id, g]));
-        for (const g of result.sceneGroups) {
-          if (g.id && typeof g.name === 'string') groupMap.set(g.id, g);
+        function mergeGroupTree(existing: SceneGroup[], incoming: SceneGroup[]): SceneGroup[] {
+          const map = new Map(existing.map((g) => [g.id, g]));
+          for (const g of incoming) {
+            if (g.id && typeof g.name === 'string') {
+              const ex = map.get(g.id);
+              const children = mergeGroupTree(ex?.children ?? [], g.children ?? []);
+              map.set(g.id, { ...g, children });
+            }
+          }
+          return [...map.values()];
         }
-        await saveActiveSceneGroups([...groupMap.values()]);
+        await saveActiveSceneGroups(mergeGroupTree(sceneGroups.value, result.sceneGroups));
       } else {
         // Imported archive has no groups → create a new "Imported" group with all imported buttons
         const importedIds = result.buttons.map((b) => b.id);
@@ -90,6 +97,7 @@ export function useImportExport(
             name: 'Imported',
             collapsed: false,
             buttonIds: importedIds,
+            children: [],
           };
           await saveActiveSceneGroups([...sceneGroups.value, newGroup]);
         }

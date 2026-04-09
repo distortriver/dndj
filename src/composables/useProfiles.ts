@@ -8,16 +8,18 @@ import {
   saveProfiles,
 } from './useStore';
 
-/** Migrate a profile that was saved before sceneGroups existed. */
+/** Recursively ensure every group node has children:[] and no legacy sentinel id. */
+function migrateGroup(g: SceneGroup): SceneGroup {
+  const id = g.id === '__ungrouped__' ? generateId() : g.id;
+  const name = g.id === '__ungrouped__' ? 'Ungrouped' : g.name;
+  const children = Array.isArray(g.children) ? g.children.map(migrateGroup) : [];
+  return { ...g, id, name, children };
+}
+
+/** Migrate a profile that was saved before sceneGroups / children existed. */
 function migrateProfile(p: Profile): Profile {
   if (p.sceneGroups && p.sceneGroups.length > 0) {
-    // Re-migrate any legacy __ungrouped__ sentinel group into a real named group
-    const hasLegacy = p.sceneGroups.some((g) => g.id === '__ungrouped__');
-    if (!hasLegacy) return p;
-    const sceneGroups = p.sceneGroups.map((g) =>
-      g.id === '__ungrouped__' ? { ...g, id: generateId(), name: 'Ungrouped' } : g,
-    );
-    return { ...p, sceneGroups };
+    return { ...p, sceneGroups: p.sceneGroups.map(migrateGroup) };
   }
   // Profile predates sceneGroups entirely — wrap all buttons in a real group
   const migrated: SceneGroup = {
@@ -25,6 +27,7 @@ function migrateProfile(p: Profile): Profile {
     name: 'Ungrouped',
     collapsed: false,
     buttonIds: p.buttons.map((b) => b.id),
+    children: [],
   };
   return { ...p, sceneGroups: [migrated] };
 }

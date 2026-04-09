@@ -30,8 +30,10 @@ export interface SceneGroup {
   id: string;
   name: string;
   collapsed: boolean;
-  /** Ordered list of LinkButton ids belonging to this group */
+  /** Ordered list of LinkButton ids belonging to this group (leaves) */
   buttonIds: string[];
+  /** Ordered child sub-groups (arbitrarily deep) */
+  children: SceneGroup[];
 }
 
 export interface Profile {
