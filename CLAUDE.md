@@ -10,12 +10,12 @@ DnDj is a Tauri 2 + Vue 3 + TypeScript desktop application for D&D streaming/pre
 
 **Package manager:** Yarn
 
-| Command | Purpose |
-|---|---|
-| `yarn dev` | Start Vite dev server (frontend only, port 1420) |
-| `yarn build` | TypeScript type-check + build frontend with Vite |
-| `yarn tdev` | Run full desktop app in dev mode (Tauri + hot-reload) |
-| `yarn tbuild` | Build production desktop app with Tauri |
+| Command       | Purpose                                               |
+| ------------- | ----------------------------------------------------- |
+| `yarn dev`    | Start Vite dev server (frontend only, port 1420)      |
+| `yarn build`  | TypeScript type-check + build frontend with Vite      |
+| `yarn tdev`   | Run full desktop app in dev mode (Tauri + hot-reload) |
+| `yarn tbuild` | Build production desktop app with Tauri               |
 
 No linting or testing tools are configured. TypeScript strict mode is enabled (`noUnusedLocals`, `noUnusedParameters`).
 

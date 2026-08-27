@@ -39,6 +39,9 @@ struct SceneGroup {
     button_ids: Vec<String>,
     #[serde(default)]
     children: Vec<SceneGroup>,
+    /// Interleaved display order of button ids and child group ids.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    order: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
