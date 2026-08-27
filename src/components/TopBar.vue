@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted, ref } from 'vue';
 import type { LinkButton, Monitor, MusicButton, Profile, SceneGroup } from '../types';
 import { useImportExport } from '../composables/useImportExport';
+import { injectEditMode } from '../composables/useEditMode';
 import ProfileFormModal from './ProfileFormModal.vue';
 import ConfirmDialog from './ConfirmDialog.vue';
 
@@ -25,6 +26,8 @@ const emit = defineEmits<{
   refreshMonitors: [];
   clearAllData: [];
 }>();
+
+const { editMode, toggleEditMode } = injectEditMode();
 
 // ── Import / Export ───────────────────────────────────────
 // Wrap props in getter-objects so useImportExport gets a reactive .value interface
@@ -193,6 +196,17 @@ function confirmClearAll() {
 
     <div class="topbar-actions">
       <span class="monitor-count">{{ monitors.length }} monitor{{ monitors.length !== 1 ? 's' : '' }}</span>
+      <button
+        class="btn-edit-mode"
+        :class="{ 'btn-edit-mode--active': editMode }"
+        title="Toggle edit mode"
+        @click="toggleEditMode()"
+      >
+        <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
+          <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
+        </svg>
+      </button>
       <button class="btn-refresh" title="Refresh monitors" @click="emit('refreshMonitors')">
         <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <polyline points="23 4 23 10 17 10"/>
@@ -469,6 +483,30 @@ function confirmClearAll() {
   border-radius: 8px;
 }
 
+.btn-edit-mode {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: transparent;
+  border: 1px solid rgba(0,0,0,0.12);
+  color: #888;
+  box-shadow: none;
+}
+
+.btn-edit-mode:hover { background: rgba(0,0,0,0.06); color: #555; border-color: rgba(0,0,0,0.2); }
+
+.btn-edit-mode--active {
+  background: #396cd8;
+  border-color: #396cd8;
+  color: #fff;
+}
+
+.btn-edit-mode--active:hover { background: #2a55b8; border-color: #2a55b8; color: #fff; }
+
 .btn-debug-clear {
   color: #d84646;
   border-color: rgba(216,70,70,0.3);
@@ -495,5 +533,7 @@ function confirmClearAll() {
   .profile-dropdown-footer { border-top-color: rgba(255,255,255,0.08); }
   .profile-dropdown-item:hover { background: rgba(57,108,216,0.15); }
   .profile-dropdown-item--active { background: rgba(57,108,216,0.18); }
+  .btn-edit-mode { border-color: rgba(255,255,255,0.15); color: #888; }
+  .btn-edit-mode:hover { background: rgba(255,255,255,0.08); color: #ccc; border-color: rgba(255,255,255,0.25); }
 }
 </style>

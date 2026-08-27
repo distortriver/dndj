@@ -4,6 +4,7 @@ import type { MusicButton } from '../types';
 const props = defineProps<{
   button: MusicButton;
   isPlaying: boolean;
+  editMode?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -34,7 +35,7 @@ const emit = defineEmits<{
       </span>
       <span class="music-label">{{ props.button.label }}</span>
     </button>
-    <div class="music-actions">
+    <div v-if="props.editMode" class="music-actions">
       <button class="btn-icon btn-edit" title="Edit" @click="emit('edit', props.button)">
         <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>

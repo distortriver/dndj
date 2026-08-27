@@ -2,10 +2,13 @@
 import { inject, ref, nextTick, defineAsyncComponent } from 'vue';
 import type { LinkButton, SceneGroup } from '../types';
 import { generateId } from '../composables/useStore';
+import { injectEditMode } from '../composables/useEditMode';
 import ButtonCard from './ButtonCard.vue';
 
 // Lazy self-reference to support recursion
 const SceneGroupNode = defineAsyncComponent(() => import('./SceneGroupNode.vue'));
+
+const { editMode } = injectEditMode();
 
 const props = defineProps<{
   group: SceneGroup;
@@ -325,13 +328,14 @@ function containsGroup(id: string, nodes: SceneGroup[]): boolean {
     <div
       class="group-header"
       draggable="false"
-      @dragstart="onGroupDragStart($event)"
+      @dragstart="editMode && onGroupDragStart($event)"
       @dragend="onGroupDragEnd($event)"
       @dragover="onGroupHeaderDragOver($event)"
       @drop="onDrop($event)"
     >
       <!-- Drag handle for reordering the group -->
       <span
+        v-if="editMode"
         class="drag-handle drag-handle--group"
         draggable="false"
         @mousedown="onGroupHandleMouseDown($event)"
@@ -362,12 +366,12 @@ function containsGroup(id: string, nodes: SceneGroup[]): boolean {
       <span
         v-else
         class="group-name"
-        @dblclick="startRename"
+        @dblclick="editMode && startRename()"
       >{{ group.name }}</span>
 
       <span class="group-count">({{ group.buttonIds.length }})</span>
 
-      <div class="group-actions">
+      <div v-if="editMode" class="group-actions">
         <!-- Rename group -->
         <button class="btn-icon-sm" title="Rename group" @click="startRename">
           <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -435,12 +439,12 @@ function containsGroup(id: string, nodes: SceneGroup[]): boolean {
             v-if="buttonById(btnId)"
             class="scene-row group-scene"
             draggable="false"
-            @dragstart="onButtonDragStart($event, buttonById(btnId)!)"
+            @dragstart="editMode && onButtonDragStart($event, buttonById(btnId)!)"
             @dragend="onButtonDragEnd($event)"
-            @dragover="onRowDragOver($event, idx)"
+            @dragover="editMode && onRowDragOver($event, idx)"
             @drop="onDrop($event)"
           >
-            <span class="drag-handle" draggable="false" @mousedown="onHandleMouseDown($event)" title="Drag to reorder">
+            <span v-if="editMode" class="drag-handle" draggable="false" @mousedown="onHandleMouseDown($event)" title="Drag to reorder">
               <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
                 <circle cx="9" cy="5" r="1.5"/><circle cx="15" cy="5" r="1.5"/>
                 <circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/>
@@ -450,6 +454,7 @@ function containsGroup(id: string, nodes: SceneGroup[]): boolean {
             <div class="btn-card-wrap">
               <ButtonCard
                 :button="buttonById(btnId)!"
+                :edit-mode="editMode"
                 @launch="emit('launch', $event)"
                 @edit="emit('open-edit', $event)"
                 @delete="emit('request-delete-button', $event)"

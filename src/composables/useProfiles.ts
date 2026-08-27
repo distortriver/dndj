@@ -13,23 +13,48 @@ function migrateGroup(g: SceneGroup): SceneGroup {
   const id = g.id === '__ungrouped__' ? generateId() : g.id;
   const name = g.id === '__ungrouped__' ? 'Ungrouped' : g.name;
   const children = Array.isArray(g.children) ? g.children.map(migrateGroup) : [];
-  return { ...g, id, name, children };
+  const buttonIds = Array.isArray(g.buttonIds) ? g.buttonIds : [];
+  return { ...g, id, name, buttonIds, children };
 }
 
-/** Migrate a profile that was saved before sceneGroups / children existed. */
-function migrateProfile(p: Profile): Profile {
-  if (p.sceneGroups && p.sceneGroups.length > 0) {
-    return { ...p, sceneGroups: p.sceneGroups.map(migrateGroup) };
+/** Collect every button id referenced anywhere in a group tree. */
+function collectReferencedIds(groups: SceneGroup[], out: Set<string> = new Set()): Set<string> {
+  for (const g of groups) {
+    for (const id of g.buttonIds) out.add(id);
+    collectReferencedIds(g.children, out);
   }
-  // Profile predates sceneGroups entirely — wrap all buttons in a real group
-  const migrated: SceneGroup = {
-    id: generateId(),
-    name: 'Ungrouped',
-    collapsed: false,
-    buttonIds: p.buttons.map((b) => b.id),
-    children: [],
-  };
-  return { ...p, sceneGroups: [migrated] };
+  return out;
+}
+
+/**
+ * Normalize a stored profile: fill in `sceneGroups` / `children` for profiles saved
+ * before the tree existed, and re-attach any button that no group references
+ * (otherwise it would be invisible and impossible to delete from the UI).
+ * Returns `changed` so the caller can persist the result once instead of
+ * re-running the migration on every launch.
+ */
+function migrateProfile(p: Profile): { profile: Profile; changed: boolean } {
+  const hadGroups = Array.isArray(p.sceneGroups);
+  const buttons = Array.isArray(p.buttons) ? p.buttons : [];
+  const groups = hadGroups ? p.sceneGroups.map(migrateGroup) : [];
+
+  const referenced = collectReferencedIds(groups);
+  const orphanIds = buttons.filter((b) => !referenced.has(b.id)).map((b) => b.id);
+
+  // Only synthesize a group when there is actually something to hold — an empty
+  // profile must stay empty so the "no scenes yet" state still shows.
+  if (orphanIds.length > 0) {
+    groups.push({
+      id: generateId(),
+      name: 'Ungrouped',
+      collapsed: false,
+      buttonIds: orphanIds,
+      children: [],
+    });
+  }
+
+  const changed = !hadGroups || JSON.stringify(p.sceneGroups) !== JSON.stringify(groups);
+  return { profile: { ...p, buttons, sceneGroups: groups }, changed };
 }
 
 function makeDefaultProfile(name = 'Default'): Profile {
@@ -111,11 +136,15 @@ export function useProfiles() {
   async function init() {
     const [rawProfs, activeId] = await Promise.all([loadProfiles(), loadActiveProfileId()]);
 
-    let profs = rawProfs.map(migrateProfile);
+    const migrated = rawProfs.map(migrateProfile);
+    const profs = migrated.map((m) => m.profile);
 
     if (profs.length === 0) {
-      const defaultProfile = makeDefaultProfile();
-      profs.push(defaultProfile);
+      profs.push(makeDefaultProfile());
+      await saveProfiles(profs);
+    } else if (migrated.some((m) => m.changed)) {
+      // Persist the migration once so it does not re-run (and re-generate group
+      // ids) on every launch.
       await saveProfiles(profs);
     }
 

@@ -5,6 +5,7 @@ import { useProfiles } from './composables/useProfiles';
 import { useMonitors } from './composables/useMonitors';
 import { useWindowLauncher } from './composables/useWindowLauncher';
 import { useMusicPlayer, provideMusicPlayer } from './composables/useMusicPlayer';
+import { provideEditMode } from './composables/useEditMode';
 import TopBar from './components/TopBar.vue';
 import MusicPlayer from './components/MusicPlayer.vue';
 import ScenesPanel from './components/ScenesPanel.vue';
@@ -23,6 +24,9 @@ const { launchButton } = useWindowLauncher(monitors, viewerWindows);
 
 const music = useMusicPlayer(musicButtons);
 provideMusicPlayer(music);
+
+// ── Global edit mode ──────────────────────────────────────
+provideEditMode();
 
 // ── Lifecycle ─────────────────────────────────────────────
 function onKeyDown(e: KeyboardEvent) {

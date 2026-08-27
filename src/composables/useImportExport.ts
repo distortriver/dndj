@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { save as dialogSave, open as dialogOpen } from '@tauri-apps/plugin-dialog';
 import type { LinkButton, MusicButton, SceneGroup } from '../types';
+import { generateId } from './useStore';
 
 interface ExportData {
   buttons: LinkButton[];
@@ -18,16 +19,31 @@ function buildExportFilename(profileName: string): string {
   return `${slug}-${date}.dndj`;
 }
 
+/**
+ * Merge an imported group tree into the existing one, matching nodes by id.
+ * Group metadata (name, collapsed) comes from the archive, but `buttonIds` are
+ * unioned so scenes added locally since the export are not dropped.
+ */
 function mergeGroupTree(existing: SceneGroup[], incoming: SceneGroup[]): SceneGroup[] {
   const map = new Map(existing.map((g) => [g.id, g]));
   for (const g of incoming) {
     if (g.id && typeof g.name === 'string') {
       const ex = map.get(g.id);
       const children = mergeGroupTree(ex?.children ?? [], g.children ?? []);
-      map.set(g.id, { ...g, children });
+      const buttonIds = [...new Set([...(ex?.buttonIds ?? []), ...(g.buttonIds ?? [])])];
+      map.set(g.id, { ...g, buttonIds, children });
     }
   }
   return [...map.values()];
+}
+
+/** Collect every button id referenced anywhere in a group tree. */
+function collectReferencedIds(groups: SceneGroup[], out: Set<string> = new Set()): Set<string> {
+  for (const g of groups) {
+    for (const id of g.buttonIds) out.add(id);
+    collectReferencedIds(g.children ?? [], out);
+  }
+  return out;
 }
 
 export function useImportExport(
@@ -87,21 +103,31 @@ export function useImportExport(
       await saveActiveMusicButtons([...musicMap.values()]);
 
       // Merge scene groups (recursively by id)
-      if (result.sceneGroups && result.sceneGroups.length > 0) {
-        await saveActiveSceneGroups(mergeGroupTree(sceneGroups.value, result.sceneGroups));
-      } else {
-        // Imported archive has no groups → create a new "Imported" group with all imported buttons
-        const importedIds = result.buttons.map((b) => b.id);
-        if (importedIds.length > 0) {
-          const newGroup: SceneGroup = {
-            id: Date.now().toString(36) + Math.random().toString(36).slice(2),
-            name: 'Imported',
-            collapsed: false,
-            buttonIds: importedIds,
-            children: [],
-          };
-          await saveActiveSceneGroups([...sceneGroups.value, newGroup]);
-        }
+      const hasIncomingGroups = !!result.sceneGroups && result.sceneGroups.length > 0;
+      const mergedGroups = hasIncomingGroups
+        ? mergeGroupTree(sceneGroups.value, result.sceneGroups!)
+        : [...sceneGroups.value];
+
+      // Any imported button no group claims (archive predates groups, or its tree
+      // simply does not reference it) goes into an "Imported" group — otherwise it
+      // would exist in the profile but render nowhere.
+      const referenced = collectReferencedIds(mergedGroups);
+      const orphanIds = result.buttons
+        .filter((b) => b.id && typeof b.label === 'string' && !referenced.has(b.id))
+        .map((b) => b.id);
+
+      if (orphanIds.length > 0) {
+        mergedGroups.push({
+          id: generateId(),
+          name: 'Imported',
+          collapsed: false,
+          buttonIds: orphanIds,
+          children: [],
+        });
+      }
+
+      if (hasIncomingGroups || orphanIds.length > 0) {
+        await saveActiveSceneGroups(mergedGroups);
       }
     } catch (e) {
       console.error('Import failed:', e);

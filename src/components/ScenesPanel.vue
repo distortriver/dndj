@@ -3,9 +3,12 @@ import { ref, provide, nextTick } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import type { LinkButton, SceneGroup } from '../types';
 import { generateId } from '../composables/useStore';
+import { injectEditMode } from '../composables/useEditMode';
 import SceneGroupNode from './SceneGroupNode.vue';
 import ButtonFormModal from './ButtonFormModal.vue';
 import ConfirmDialog from './ConfirmDialog.vue';
+
+const { editMode } = injectEditMode();
 
 const props = defineProps<{
   buttons: LinkButton[];
@@ -326,7 +329,7 @@ function cancelAddGroup() {
     <div class="column-header">
       <span class="column-title">Scenes</span>
       <div class="header-actions">
-        <button class="btn-add btn-add--group" title="New root group" @click="startAddGroup">
+        <button v-if="editMode" class="btn-add btn-add--group" title="New root group" @click="startAddGroup">
           <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
             <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
             <line x1="12" y1="11" x2="12" y2="17"/>
@@ -340,7 +343,7 @@ function cancelAddGroup() {
       class="btn-list"
       :class="{ 'is-dragging': drag }"
       @dragleave="onListDragLeave"
-      @dragover="onListDragOver($event)"
+      @dragover="editMode && onListDragOver($event)"
       @drop="onRootDrop($event)"
     >
       <!-- ── Inline new-group input ──────────────────────── -->

@@ -3,9 +3,12 @@ import { ref } from 'vue';
 import type { MusicButton } from '../types';
 import { generateId } from '../composables/useStore';
 import { injectMusicPlayer } from '../composables/useMusicPlayer';
+import { injectEditMode } from '../composables/useEditMode';
 import MusicCard from './MusicCard.vue';
 import MusicFormModal from './MusicFormModal.vue';
 import ConfirmDialog from './ConfirmDialog.vue';
+
+const { editMode } = injectEditMode();
 
 const props = defineProps<{
   musicButtons: MusicButton[];
@@ -76,7 +79,7 @@ const pendingDeleteLabel = () =>
   <div class="column column--music">
     <div class="column-header">
       <span class="column-title">Music</span>
-      <button class="btn-add-small" title="New track" @click="openCreate">
+      <button v-if="editMode" class="btn-add-small" title="New track" @click="openCreate">
         <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
           <line x1="12" y1="5" x2="12" y2="19"/>
           <line x1="5" y1="12" x2="19" y2="12"/>
@@ -89,6 +92,7 @@ const pendingDeleteLabel = () =>
         :key="m.id"
         :button="m"
         :is-playing="playingMusicId === m.id"
+        :edit-mode="editMode"
         @play="play($event)"
         @edit="openEdit"
         @delete="requestDelete"
