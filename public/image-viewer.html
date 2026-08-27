@@ -1,58 +1,125 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' asset: http://asset.localhost data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
-  <title>Scene Viewer</title>
-  <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    html, body {
-      width: 100%; height: 100%;
-      background: #000;
-      overflow: hidden;
-      user-select: none;
-    }
-    #scene-img {
-      display: block;
-      width: 100%;
-      height: 100%;
-      object-fit: contain;
-      object-position: center;
-    }
-  </style>
-</head>
-<body>
-  <img id="scene-img" src="" alt="Scene" />
-  <script>
-    (function () {
-      const params = new URLSearchParams(window.location.search);
-      const raw = params.get('src');
-      if (!raw) return;
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'self'; img-src 'self' asset: http://asset.localhost data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
+        />
+        <title>Scene Viewer</title>
+        <style>
+            * {
+                margin: 0;
+                padding: 0;
+                box-sizing: border-box;
+            }
+            html,
+            body {
+                width: 100%;
+                height: 100%;
+                background: #000;
+                overflow: hidden;
+                user-select: none;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+            }
+            #scene-img {
+                display: block;
+                max-width: 100vw;
+                max-height: 100vh;
+                width: auto;
+                height: auto;
+                /* transition: transform 0.25s ease; */
+                /* transform-origin: center center; */
+            }
+        </style>
+    </head>
+    <body>
+        <img id="scene-img" src="" alt="Scene" />
+        <script>
+            (function () {
+                const params = new URLSearchParams(window.location.search);
+                const raw = params.get("src");
+                if (!raw) return;
 
-      let filePath;
-      try { filePath = atob(raw); } catch { filePath = decodeURIComponent(raw); }
+                let filePath;
+                try {
+                    filePath = atob(raw);
+                } catch {
+                    filePath = decodeURIComponent(raw);
+                }
 
-      // Use the Tauri convertFileSrc helper which properly builds asset:// or
-      // http://asset.localhost URLs depending on the platform.
-      // In a plain HTML file loaded by Tauri, the global __TAURI__ object is available
-      // when withGlobalTauri is true, but we can also build the URL ourselves:
-      // Windows: http://asset.localhost/C:/path/to/file
-      // Unix:    asset://localhost/path/to/file
-      function convertFileSrc(path) {
-        // Detect if running on Windows by checking path format
-        const isWindows = /^[A-Za-z]:[\\/]/.test(path);
-        if (isWindows) {
-          // Windows path: C:\foo\bar.png -> http://asset.localhost/C:/foo/bar.png
-          const normalized = path.replace(/\\/g, '/');
-          return 'http://asset.localhost/' + normalized;
-        } else {
-          return 'asset://localhost' + path;
-        }
-      }
+                // Use the Tauri convertFileSrc helper which properly builds asset:// or
+                // http://asset.localhost URLs depending on the platform.
+                // In a plain HTML file loaded by Tauri, the global __TAURI__ object is available
+                // when withGlobalTauri is true, but we can also build the URL ourselves:
+                // Windows: http://asset.localhost/C:/path/to/file
+                // Unix:    asset://localhost/path/to/file
+                function convertFileSrc(path) {
+                    // Detect if running on Windows by checking path format
+                    const isWindows = /^[A-Za-z]:[\\/]/.test(path);
+                    if (isWindows) {
+                        // Windows path: C:\foo\bar.png -> http://asset.localhost/C:/foo/bar.png
+                        const normalized = path.replace(/\\/g, "/");
+                        return "http://asset.localhost/" + normalized;
+                    } else {
+                        return "asset://localhost" + path;
+                    }
+                }
 
-      document.getElementById('scene-img').src = convertFileSrc(filePath);
-    })();
-  </script>
-</body>
+                const img = document.getElementById("scene-img");
+                img.src = convertFileSrc(filePath);
+
+                // Initial rotation from URL param
+                let rotation = parseInt(params.get("rot") || "0", 10);
+                if (isNaN(rotation)) rotation = 0;
+                // Normalize to 0/90/180/270
+                rotation = ((rotation % 360) + 360) % 360;
+
+                function applyRotation() {
+                    const sideways = rotation === 90 || rotation === 270;
+                    if (sideways) {
+                        // When rotated 90/270°, the image's rendered width spans the viewport height
+                        // and its rendered height spans the viewport width. Compute scale to fit.
+                        const vw = window.innerWidth;
+                        const vh = window.innerHeight;
+                        const iw = img.naturalWidth || img.offsetWidth || vw;
+                        const ih = img.naturalHeight || img.offsetHeight || vh;
+                        // After rotation the bounding box is (ih x iw) in screen space.
+                        // Scale so it fits within (vw x vh).
+                        const scaleX = vw / ih;
+                        const scaleY = vh / iw;
+                        const scale = Math.min(scaleX, scaleY);
+                        img.style.transform = `rotate(${rotation}deg) scale(${scale})`;
+                    } else {
+                        img.style.transform = rotation === 0 ? "" : `rotate(${rotation}deg)`;
+                    }
+                }
+
+                // Apply once image dimensions are known
+                img.addEventListener("load", applyRotation);
+                // Re-apply on resize
+                window.addEventListener("resize", applyRotation);
+                applyRotation();
+
+                // Hotkey "L" (layout-independent) → rotate 90° clockwise
+                document.addEventListener("keydown", function (e) {
+                    if (e.code === "KeyL") {
+                        rotation = (rotation + 90) % 360;
+                        applyRotation();
+                    }
+                });
+
+                // Listen for rotate event emitted from the main window via Tauri
+                if (window.__TAURI__) {
+                    window.__TAURI__.event.listen("viewer-rotate", function () {
+                        rotation = (rotation + 90) % 360;
+                        applyRotation();
+                    });
+                }
+            })();
+        </script>
+    </body>
 </html>
