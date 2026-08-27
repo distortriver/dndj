@@ -1,10 +1,18 @@
 <script setup lang="ts">
+import { computed } from "vue";
+import { injectActiveScenes } from "../composables/useActiveScenes";
 import type { LinkButton } from "../types";
 
 const props = defineProps<{
     button: LinkButton;
     editMode?: boolean;
 }>();
+
+const { activeMonitorOf } = injectActiveScenes();
+
+/** Monitor index this scene is currently displayed on, or null when it isn't on screen. */
+const activeMonitor = computed(() => activeMonitorOf(props.button.id));
+const isActive = computed(() => activeMonitor.value !== null);
 
 const emit = defineEmits<{
     launch: [button: LinkButton];
@@ -15,7 +23,11 @@ const emit = defineEmits<{
 
 <template>
     <div class="btn-card">
-        <button class="btn-launch" @click="emit('launch', props.button)">
+        <button
+            class="btn-launch"
+            :class="{ 'btn-launch--active': isActive }"
+            @click="emit('launch', props.button)"
+        >
             <span v-if="props.button.imageMode" class="img-badge" title="Image scene">
                 <svg
                     xmlns="http://www.w3.org/2000/svg"
@@ -34,6 +46,13 @@ const emit = defineEmits<{
                 </svg>
             </span>
             {{ props.button.label }}
+            <span
+                v-if="isActive"
+                class="active-display"
+                :title="`Live on display ${(activeMonitor ?? 0) + 1}`"
+            >
+                Display {{ (activeMonitor ?? 0) + 1 }}
+            </span>
         </button>
         <div v-if="props.editMode" class="btn-actions">
             <button class="btn-icon btn-edit" title="Edit" @click="emit('edit', props.button)">
@@ -100,6 +119,27 @@ const emit = defineEmits<{
     gap: 5px;
 }
 
+.btn-launch--active {
+    border-color: #2fa96b;
+    background-color: rgba(47, 169, 107, 0.12);
+}
+
+.btn-launch--active:hover {
+    border-color: #2fa96b;
+}
+
+.active-display {
+    margin-left: auto;
+    flex-shrink: 0;
+    font-size: 0.7em;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: #2fa96b;
+    border: 1px solid rgba(47, 169, 107, 0.5);
+    border-radius: 999px;
+    padding: 0 0.5em;
+}
+
 .img-badge {
     flex-shrink: 0;
     display: inline-flex;
@@ -140,5 +180,21 @@ const emit = defineEmits<{
 .btn-delete:hover {
     border-color: #d84646;
     background-color: rgba(216, 70, 70, 0.1);
+}
+
+@media (prefers-color-scheme: dark) {
+    .btn-launch--active {
+        border-color: #3ddc84;
+        background-color: rgba(61, 220, 132, 0.14);
+    }
+
+    .btn-launch--active:hover {
+        border-color: #3ddc84;
+    }
+
+    .active-display {
+        color: #3ddc84;
+        border-color: rgba(61, 220, 132, 0.45);
+    }
 }
 </style>

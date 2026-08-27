@@ -6,6 +6,7 @@ import { useMonitors } from "./composables/useMonitors";
 import { useWindowLauncher } from "./composables/useWindowLauncher";
 import { useMusicPlayer, provideMusicPlayer } from "./composables/useMusicPlayer";
 import { provideEditMode } from "./composables/useEditMode";
+import { provideActiveScenes } from "./composables/useActiveScenes";
 import TopBar from "./components/TopBar.vue";
 import MusicPlayer from "./components/MusicPlayer.vue";
 import ScenesPanel from "./components/ScenesPanel.vue";
@@ -30,7 +31,8 @@ const {
 } = useProfiles();
 
 const { monitors, viewerWindows, refresh: refreshMonitors } = useMonitors();
-const { launchButton } = useWindowLauncher(monitors, viewerWindows);
+const { launchButton, activeScenes } = useWindowLauncher(monitors, viewerWindows);
+provideActiveScenes(activeScenes);
 
 const music = useMusicPlayer(musicButtons);
 provideMusicPlayer(music);

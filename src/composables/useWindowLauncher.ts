@@ -1,3 +1,4 @@
+import { ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { LinkButton, Monitor } from "../types";
@@ -6,6 +7,9 @@ export function useWindowLauncher(
     monitors: { value: Monitor[] },
     viewerWindows: Map<number, WebviewWindow>
 ) {
+    /** Id of the scene currently shown in each viewer window, keyed by monitor index. */
+    const activeScenes = ref<Record<number, string>>({});
+
     function viewerLabel(monitorIndex: number): string {
         return `viewer-${monitorIndex}`;
     }
@@ -32,9 +36,11 @@ export function useWindowLauncher(
                 await invoke("navigate_webview", { label, url: viewerUrl });
                 await existing.setFullscreen(btn.fullscreen);
                 await existing.setFocus();
+                activeScenes.value[effectiveIndex] = btn.id;
             } catch (e) {
                 console.error("navigate failed, recreating window:", e);
                 viewerWindows.delete(effectiveIndex);
+                delete activeScenes.value[effectiveIndex];
                 return launchButton(btn);
             }
             return;
@@ -55,13 +61,18 @@ export function useWindowLauncher(
             title: "DnDj window",
         });
         viewerWindows.set(effectiveIndex, win);
+        activeScenes.value[effectiveIndex] = btn.id;
         win.once("tauri://created", () => console.log(`viewer ${label} created`));
         win.once("tauri://error", (e) => {
             console.error(`viewer ${label} error:`, e);
             win.close();
             viewerWindows.delete(effectiveIndex);
+            delete activeScenes.value[effectiveIndex];
         });
-        win.once("tauri://destroyed", () => viewerWindows.delete(effectiveIndex));
+        win.once("tauri://destroyed", () => {
+            viewerWindows.delete(effectiveIndex);
+            delete activeScenes.value[effectiveIndex];
+        });
     }
 
     /** Emit a rotate event to all currently open viewer windows. */
@@ -75,5 +86,5 @@ export function useWindowLauncher(
         }
     }
 
-    return { launchButton, rotateViewers };
+    return { launchButton, rotateViewers, activeScenes };
 }

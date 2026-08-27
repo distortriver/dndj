@@ -86,7 +86,8 @@ function reset() {
         url.value = "";
         monitorIndex.value = 0;
         fullscreen.value = true;
-        imageMode.value = false;
+        // New scenes default to an image source — the common case.
+        imageMode.value = true;
         imageRotation.value = 0;
         pendingImagePath.value = null;
         previewSrc.value = null;
@@ -580,10 +581,17 @@ input:focus {
     background: transparent;
 }
 
-.mode-tab--active {
+.mode-tab:hover {
+    border-color: #396cd8;
+    color: #396cd8;
+}
+
+.mode-tab--active,
+.mode-tab--active:hover {
     background: #396cd8;
     color: #fff;
     border-color: #396cd8;
+    box-shadow: 0 0 0 3px rgba(57, 108, 216, 0.18);
 }
 
 /* ── Drop zone ───────────────────────────────────────────── */
@@ -786,6 +794,14 @@ input:focus {
         border-color: #555;
     }
 
+    .mode-tab--active,
+    .mode-tab--active:hover {
+        background: #396cd8;
+        color: #fff;
+        border-color: #6d94e6;
+        box-shadow: 0 0 0 3px rgba(57, 108, 216, 0.28);
+    }
+
     .drop-zone {
         border-color: #555;
     }
@@ -811,6 +827,12 @@ input:focus {
         background: #2a2a2a;
         color: #f6f6f6;
         border-color: #555;
+    }
+
+    .toggle--on {
+        background: #396cd8;
+        color: #fff;
+        border-color: #6d94e6;
     }
 
     .rotation-btn {
