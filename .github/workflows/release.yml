@@ -1,0 +1,54 @@
+name: Release
+
+# `yarn version --minor && git push --follow-tags` starts it.
+on:
+    push:
+        tags: ["v*"]
+
+permissions:
+    contents: write
+
+jobs:
+    windows:
+        runs-on: windows-latest
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 24
+                  cache: yarn
+
+            - run: yarn install --frozen-lockfile
+
+            - name: Check that the tag matches package.json
+              run: |
+                  $version = (Get-Content package.json | ConvertFrom-Json).version
+                  if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME, but package.json says $version" }
+
+            # The extra config signs the installer. It is not in tauri.conf.json so that
+            # a local `yarn tbuild` works without the key.
+            - name: Build
+              run: yarn tauri build --bundles nsis --config src-tauri/tauri.release.conf.json
+              env:
+                  TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+                  TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+
+            # latest.json is what installed copies read to learn about a new version.
+            - name: Publish
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  $tag = $env:GITHUB_REF_NAME
+                  $setup = Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe
+                  @{
+                      version   = $tag.Substring(1)
+                      pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+                      platforms = @{
+                          "windows-x86_64" = @{
+                              signature = (Get-Content "$setup.sig" -Raw).Trim()
+                              url       = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/$tag/$($setup.Name)"
+                          }
+                      }
+                  } | ConvertTo-Json -Depth 4 | Set-Content latest.json
+                  gh release create $tag $setup latest.json --verify-tag --title "DnDj $tag" --generate-notes

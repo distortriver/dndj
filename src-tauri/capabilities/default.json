@@ -13,6 +13,7 @@
         "store:allow-clear",
         "dialog:allow-save",
         "dialog:allow-open",
+        "updater:default",
         "fs:allow-write-text-file",
         "fs:allow-read-text-file",
         "fs:allow-write-file",

@@ -41,6 +41,7 @@ All state lives in `src/composables/`:
 ```
 App.vue
 ├── TopBar.vue          (profile selector, monitor controls, import/export)
+│   └── UpdateBadge.vue (current version, update check and install)
 ├── ScenesPanel.vue     (scene button grid)
 │   ├── ButtonCard.vue
 │   └── ButtonFormModal.vue
@@ -76,6 +77,15 @@ Clicking a scene button creates or reuses a `WebviewWindow` (one per monitor). T
 - Store keys: `profiles` (array), `activeProfileId` (string)
 - Extracted images: `<AppData>/dndj/scene_images/`
 - ID generation: `Date.now().toString(36) + Math.random().toString(36).slice(2)`
+
+### Releases and updates
+
+- The version lives only in `package.json`; `tauri.conf.json` points to it
+- `yarn version --minor && git push --follow-tags` → the `v*` tag runs `.github/workflows/release.yml`, which publishes the signed NSIS installer and `latest.json` to GitHub Releases
+- Installed copies read `latest.json` on startup (`plugins.updater` in `tauri.conf.json`)
+- `src-tauri/tauri.release.conf.json` turns signing on; it needs `TAURI_SIGNING_PRIVATE_KEY`, so only the workflow uses it
+- The `@tauri-apps/plugin-updater` and `tauri-plugin-updater` minor versions must match
+- Do not change `productName` or `identifier`: updates would install next to the old copy and lose its data
 
 ## Key Configuration
 

@@ -26,6 +26,7 @@ function onOverlayClick(e: MouseEvent) {
             <div class="confirm-dialog" role="alertdialog" aria-modal="true">
                 <h3 class="confirm-title">{{ props.title ?? "Are you sure?" }}</h3>
                 <p v-if="props.message" class="confirm-message">{{ props.message }}</p>
+                <slot />
                 <div class="confirm-actions">
                     <button type="button" class="btn-secondary" @click="emit('cancel')">
                         {{ props.cancelLabel ?? "Cancel" }}

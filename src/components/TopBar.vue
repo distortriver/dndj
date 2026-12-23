@@ -5,6 +5,7 @@ import { useImportExport } from "../composables/useImportExport";
 import { injectEditMode } from "../composables/useEditMode";
 import ProfileFormModal from "./ProfileFormModal.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
+import UpdateBadge from "./UpdateBadge.vue";
 
 const props = defineProps<{
     monitors: Monitor[];
@@ -157,6 +158,7 @@ function confirmClearAll() {
     <div class="topbar">
         <div class="topbar-left">
             <span class="app-title">DnDj</span>
+            <UpdateBadge />
 
             <!-- Profile dropdown -->
             <div ref="dropdownRef" class="profile-dropdown-wrap" @click.stop>
