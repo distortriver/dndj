@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from "vue";
+import { ref, shallowRef, computed, watch, onMounted, onUnmounted } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
-import type { DragDropEvent } from "@tauri-apps/api/webview";
-import type { UnlistenFn } from "@tauri-apps/api/event";
+import { appDataDir, join } from "@tauri-apps/api/path";
 import { open as dialogOpen } from "@tauri-apps/plugin-dialog";
+import { BaseDirectory, mkdir, writeFile } from "@tauri-apps/plugin-fs";
 import type { LinkButton } from "../types";
 
 const DISPLAY_COUNT = 3;
@@ -27,8 +26,11 @@ const fullscreen = ref(true);
 
 // Image mode state
 const imageMode = ref(false);
-/** The absolute path of the PENDING image (not yet saved to app data dir). */
-const pendingImagePath = ref<string | null>(null);
+/**
+ * The PENDING image (not yet saved to app data dir): an absolute path when picked
+ * in the dialog, a File when dropped — the DOM never exposes a dropped file's path.
+ */
+const pendingImage = shallowRef<string | File | null>(null);
 /** Preview asset URL shown in the drop zone. */
 const previewSrc = ref<string | null>(null);
 /** Stored path from a previous save (editing mode). */
@@ -78,7 +80,7 @@ function reset() {
         imageMode.value = props.initial.imageMode ?? false;
         existingImagePath.value = props.initial.imagePath ?? null;
         imageRotation.value = props.initial.imageRotation ?? 0;
-        pendingImagePath.value = null;
+        pendingImage.value = null;
         // Show preview for existing stored image using convertFileSrc
         previewSrc.value = props.initial.imagePath ? convertFileSrc(props.initial.imagePath) : null;
     } else {
@@ -89,7 +91,7 @@ function reset() {
         // New scenes default to an image source — the common case.
         imageMode.value = true;
         imageRotation.value = 0;
-        pendingImagePath.value = null;
+        pendingImage.value = null;
         previewSrc.value = null;
         existingImagePath.value = null;
     }
@@ -122,64 +124,67 @@ async function pickImage() {
 }
 
 /**
- * Store the pending path and build a preview URL using Tauri's asset protocol.
- * convertFileSrc() returns the correct URL for the current platform:
+ * Store the pending image and build its preview URL. For a path, convertFileSrc()
+ * returns the correct asset-protocol URL for the current platform:
  *   Windows → http://asset.localhost/C:/path/to/file
  *   macOS/Linux → asset://localhost/path/to/file
  */
-function loadImagePreview(filePath: string) {
-    pendingImagePath.value = filePath;
+function loadImagePreview(image: string | File) {
+    pendingImage.value = image;
     existingImagePath.value = null; // new pick replaces existing
-    previewSrc.value = convertFileSrc(filePath);
+    previewSrc.value =
+        typeof image === "string" ? convertFileSrc(image) : URL.createObjectURL(image);
 }
 
-// ── Drag-and-drop via getCurrentWebview().onDragDropEvent ─
-// The correct Tauri v2 API; separate events for enter/over/drop/leave.
-
-let unlistenDragDrop: UnlistenFn | null = null;
-
-onMounted(async () => {
-    unlistenDragDrop = await getCurrentWebview().onDragDropEvent(
-        (event: { payload: DragDropEvent }) => {
-            if (!props.visible || !imageMode.value) return;
-            const payload = event.payload;
-            if (payload.type === "enter") {
-                isDragOver.value = true;
-            } else if (payload.type === "over") {
-                isDragOver.value = true;
-            } else if (payload.type === "leave") {
-                isDragOver.value = false;
-            } else if (payload.type === "drop") {
-                isDragOver.value = false;
-                const imagePath = payload.paths.find((p) => isValidImageType(p));
-                if (imagePath) {
-                    loadImagePreview(imagePath);
-                }
-            }
-        }
-    );
+watch(previewSrc, (_, old) => {
+    if (old?.startsWith("blob:")) URL.revokeObjectURL(old);
 });
 
-onUnmounted(() => {
-    unlistenDragDrop?.();
-    unlistenDragDrop = null;
-});
+// ── Drag-and-drop of image files ──────────────────────────
+// DOM events, not Tauri's onDragDropEvent: that one needs `dragDropEnabled: true`,
+// which on Windows kills the HTML5 drag & drop the scene tree is built on.
+// Listening on the window accepts a drop anywhere while the form is open; any other
+// file drop is refused instead of being left to the webview's default handling.
 
-// DOM drag events — needed to prevent browser default behavior
+function isFileDrag(e: DragEvent): boolean {
+    return e.dataTransfer?.types.includes("Files") ?? false;
+}
+
 function onDragOver(e: DragEvent) {
+    if (!isFileDrag(e)) return;
     e.preventDefault();
+    isDragOver.value = props.visible && imageMode.value;
+    e.dataTransfer!.dropEffect = isDragOver.value ? "copy" : "none";
 }
 
-function onDragLeave() {
-    // visual state handled by Tauri event
+function onDragLeave(e: DragEvent) {
+    // relatedTarget is null only when the pointer leaves the window itself
+    if (!e.relatedTarget) isDragOver.value = false;
 }
 
 function onDrop(e: DragEvent) {
+    if (!isFileDrag(e)) return;
     e.preventDefault();
+    isDragOver.value = false;
+    if (!props.visible || !imageMode.value) return;
+    const image = [...e.dataTransfer!.files].find((f) => isValidImageType(f.name));
+    if (image) loadImagePreview(image);
 }
 
+onMounted(() => {
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("dragleave", onDragLeave);
+    window.addEventListener("drop", onDrop);
+});
+
+onUnmounted(() => {
+    window.removeEventListener("dragover", onDragOver);
+    window.removeEventListener("dragleave", onDragLeave);
+    window.removeEventListener("drop", onDrop);
+});
+
 function clearImage() {
-    pendingImagePath.value = null;
+    pendingImage.value = null;
     previewSrc.value = null;
     existingImagePath.value = null;
     previewNaturalW.value = 0;
@@ -196,22 +201,32 @@ function rotateImageCCW() {
 
 // ── Submission ────────────────────────────────────────────
 
+/** Copy the image into <AppData>/scene_images and return its absolute path. */
+async function saveImage(image: string | File): Promise<string> {
+    const srcName = typeof image === "string" ? image : image.name;
+    const ext = srcName.split(/[/\\]/).pop()?.split(".").pop() ?? "png";
+    const fileName = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+    if (typeof image === "string") {
+        return invoke<string>("save_scene_image", { srcPath: image, fileName });
+    }
+    const baseDir = BaseDirectory.AppData;
+    await mkdir("scene_images", { baseDir, recursive: true });
+    await writeFile(`scene_images/${fileName}`, new Uint8Array(await image.arrayBuffer()), {
+        baseDir,
+    });
+    return join(await appDataDir(), "scene_images", fileName);
+}
+
 async function submit() {
     const trimmedLabel = label.value.trim();
     if (!trimmedLabel) return;
 
     if (imageMode.value) {
-        const srcPath = pendingImagePath.value;
         let finalImagePath = existingImagePath.value;
 
-        if (srcPath) {
-            const ext = srcPath.split(/[/\\]/).pop()?.split(".").pop() ?? "png";
-            const fileName = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+        if (pendingImage.value) {
             try {
-                finalImagePath = await invoke<string>("save_scene_image", {
-                    srcPath,
-                    fileName,
-                });
+                finalImagePath = await saveImage(pendingImage.value);
             } catch (e) {
                 console.error("Failed to save image:", e);
                 return;
@@ -246,7 +261,7 @@ async function submit() {
 function isSubmitDisabled() {
     if (!label.value.trim()) return true;
     if (imageMode.value) {
-        return !pendingImagePath.value && !existingImagePath.value;
+        return !pendingImage.value && !existingImagePath.value;
     }
     return !url.value.trim();
 }
@@ -320,9 +335,6 @@ function onOverlayClick(e: MouseEvent) {
                             'drop-zone--over': isDragOver,
                             'drop-zone--filled': previewSrc || existingImagePath,
                         }"
-                        @dragover="onDragOver"
-                        @dragleave="onDragLeave"
-                        @drop="onDrop"
                         @click="pickImage"
                         ref="dropZoneEl"
                     >
