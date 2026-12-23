@@ -1,7 +1,7 @@
 {
     "name": "dndj",
     "private": true,
-    "version": "0.3.0",
+    "version": "0.4.0",
     "description": "Scenes and background music for tabletop RPG sessions",
     "license": "MIT",
     "repository": "github:distortriver/dndj",
